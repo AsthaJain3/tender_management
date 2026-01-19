@@ -1,0 +1,58 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+*.egg-info/
+dist/
+build/
+
+# Virtual Environment
+venv/
+env/
+ENV/
+.venv
+
+# Environment variables
+.env
+.env.local
+
+# IDE
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+
+# OS
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# Logs
+*.log
+logs/
+
+# Temporary files
+tmp/
+temp/
+*.tmp
+/tmp/
+
+# Generated PDFs (exclude tender brief PDFs)
+Tender_Brief_*.pdf
+*Tender_Brief*.pdf
+Tender_Brief_GEM_*.pdf
+
+# Keep sample document
+!Sample_Tender_Brief_Tender.docx
+
+# Browser downloads
+browser-use-downloads-*/
+
+# Test outputs
+*.pdf.test
+
+# Documentation build
+docs/_build/

@@ -1,0 +1,1521 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>GEM Tender Search</title>
+    <style>
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+        }
+
+        body {
+            font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Oxygen, Ubuntu, Cantarell, sans-serif;
+            background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+            min-height: 100vh;
+            padding: 20px;
+        }
+
+        .container {
+            max-width: 1200px;
+            margin: 0 auto;
+        }
+
+        .header {
+            text-align: center;
+            color: white;
+            margin-bottom: 30px;
+        }
+
+        .header h1 {
+            font-size: 2.5em;
+            margin-bottom: 10px;
+        }
+
+        .header p {
+            font-size: 1.1em;
+            opacity: 0.9;
+        }
+
+        .search-container {
+            background: white;
+            border-radius: 15px;
+            padding: 30px;
+            box-shadow: 0 10px 40px rgba(0,0,0,0.2);
+            margin-bottom: 30px;
+        }
+
+        .search-box {
+            display: flex;
+            gap: 10px;
+            margin-bottom: 20px;
+        }
+
+        .search-input {
+            flex: 1;
+            padding: 15px;
+            border: 2px solid #e0e0e0;
+            border-radius: 8px;
+            font-size: 16px;
+            transition: border-color 0.3s;
+        }
+
+        .search-input:focus {
+            outline: none;
+            border-color: #667eea;
+        }
+
+        .search-type {
+            display: flex;
+            gap: 15px;
+            margin-bottom: 20px;
+        }
+
+        .search-type label {
+            display: flex;
+            align-items: center;
+            gap: 5px;
+            cursor: pointer;
+        }
+
+        .search-btn {
+            padding: 15px 30px;
+            background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+            color: white;
+            border: none;
+            border-radius: 8px;
+            font-size: 16px;
+            font-weight: 600;
+            cursor: pointer;
+            transition: transform 0.2s, box-shadow 0.2s;
+        }
+
+        .search-btn:hover {
+            transform: translateY(-2px);
+            box-shadow: 0 5px 15px rgba(102, 126, 234, 0.4);
+        }
+
+        .search-btn:disabled {
+            opacity: 0.6;
+            cursor: not-allowed;
+            transform: none;
+        }
+
+        .examples {
+            margin-top: 20px;
+            padding-top: 20px;
+            border-top: 1px solid #e0e0e0;
+        }
+
+        .examples h3 {
+            color: #666;
+            margin-bottom: 10px;
+            font-size: 14px;
+            text-transform: uppercase;
+        }
+
+        .example-queries {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 10px;
+        }
+
+        .example-btn {
+            padding: 8px 15px;
+            background: #f5f5f5;
+            border: 1px solid #e0e0e0;
+            border-radius: 20px;
+            font-size: 13px;
+            cursor: pointer;
+            transition: all 0.2s;
+        }
+
+        .example-btn:hover {
+            background: #667eea;
+            color: white;
+            border-color: #667eea;
+        }
+
+        .results-container {
+            background: white;
+            border-radius: 15px;
+            padding: 30px;
+            box-shadow: 0 10px 40px rgba(0,0,0,0.2);
+            display: none;
+        }
+
+        .results-container.show {
+            display: block;
+        }
+
+        .results-header {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            margin-bottom: 20px;
+            padding-bottom: 15px;
+            border-bottom: 2px solid #e0e0e0;
+        }
+
+        .results-count {
+            font-size: 1.2em;
+            font-weight: 600;
+            color: #333;
+        }
+
+        .bid-card {
+            border: 1px solid #e0e0e0;
+            border-radius: 10px;
+            padding: 20px;
+            margin-bottom: 20px;
+            transition: box-shadow 0.3s;
+        }
+
+        .bid-card:hover {
+            box-shadow: 0 5px 15px rgba(0,0,0,0.1);
+        }
+
+        .bid-header {
+            display: flex;
+            justify-content: space-between;
+            align-items: start;
+            margin-bottom: 15px;
+        }
+
+        .bid-number {
+            font-size: 1.1em;
+            font-weight: 600;
+            color: #667eea;
+        }
+
+        .bid-status {
+            padding: 5px 12px;
+            border-radius: 20px;
+            font-size: 12px;
+            font-weight: 600;
+            text-transform: uppercase;
+        }
+
+        .status-ongoing {
+            background: #d4edda;
+            color: #155724;
+        }
+
+        .status-closed {
+            background: #f8d7da;
+            color: #721c24;
+        }
+
+        .status-cancelled {
+            background: #fff3cd;
+            color: #856404;
+        }
+
+        .status-unknown {
+            background: #e2e3e5;
+            color: #383d41;
+        }
+
+        .bid-info {
+            display: grid;
+            grid-template-columns: repeat(auto-fit, minmax(250px, 1fr));
+            gap: 15px;
+            margin-bottom: 15px;
+        }
+
+        .info-item {
+            display: flex;
+            flex-direction: column;
+        }
+
+        .info-label {
+            font-size: 12px;
+            color: #666;
+            text-transform: uppercase;
+            margin-bottom: 5px;
+        }
+
+        .info-value {
+            font-size: 14px;
+            color: #333;
+            font-weight: 500;
+        }
+
+        .bid-actions {
+            display: flex;
+            gap: 10px;
+            margin-top: 15px;
+        }
+
+        .action-btn {
+            padding: 8px 15px;
+            background: #f5f5f5;
+            border: 1px solid #e0e0e0;
+            border-radius: 5px;
+            font-size: 13px;
+            cursor: pointer;
+            text-decoration: none;
+            color: #333;
+            transition: all 0.2s;
+        }
+
+        .action-btn:hover {
+            background: #667eea;
+            color: white;
+            border-color: #667eea;
+        }
+
+        .extract-btn {
+            background: #28a745 !important;
+            color: white !important;
+            border-color: #28a745 !important;
+        }
+
+        .extract-btn:hover {
+            background: #218838 !important;
+        }
+
+        .extract-btn:disabled {
+            background: #6c757d !important;
+            cursor: not-allowed;
+        }
+
+        .tender-details {
+            margin-top: 15px;
+            padding: 20px;
+            background: #f8f9fa;
+            border-radius: 8px;
+            border: 1px solid #e0e0e0;
+        }
+        
+        .tender-details-header {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            margin-bottom: 20px;
+            padding-bottom: 15px;
+            border-bottom: 2px solid #3498db;
+        }
+        
+        .tender-details-header h3 {
+            margin: 0;
+            color: #2c3e50;
+            font-size: 1.3em;
+        }
+        
+        .method-badge {
+            padding: 5px 12px;
+            background: #3498db;
+            color: white;
+            border-radius: 15px;
+            font-size: 0.85em;
+            font-weight: bold;
+        }
+        .method-badge.full-doc {
+            background: #10b981;
+        }
+        .method-badge.rag {
+            background: #3b82f6;
+        }
+        .method-badge.rag-raw {
+            background: #f59e0b;
+        }
+        
+        .details-summary {
+            margin-bottom: 15px;
+            padding: 10px;
+            background: #e8f5e9;
+            border-left: 4px solid #4caf50;
+            border-radius: 4px;
+            color: #2e7d32;
+            font-weight: 500;
+        }
+        
+        /* Card-based section grid */
+        .section-grid {
+            display: grid;
+            grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
+            gap: 20px;
+            margin-top: 24px;
+        }
+        .section-card {
+            border-radius: 12px;
+            border: 1px solid #e5e7eb;
+            padding: 18px;
+            background: #ffffff;
+            box-shadow: 0 1px 3px rgba(0, 0, 0, 0.1);
+            transition: box-shadow 0.2s;
+        }
+        .section-card:hover {
+            box-shadow: 0 4px 6px rgba(0, 0, 0, 0.1);
+        }
+        .section-title {
+            font-size: 15px;
+            font-weight: 700;
+            color: #111827;
+            margin-bottom: 12px;
+            padding-bottom: 8px;
+            border-bottom: 2px solid #e5e7eb;
+        }
+        .section-body {
+            font-size: 13px;
+            color: #374151;
+            line-height: 1.7;
+            white-space: pre-wrap;
+            word-wrap: break-word;
+        }
+        .section-body strong {
+            font-weight: 700;
+            color: #111827;
+        }
+        .section-body ul {
+            margin: 8px 0;
+            padding-left: 0;
+            list-style: none;
+        }
+        .section-body li,
+        .section-body .bullet-item {
+            margin: 6px 0;
+            padding-left: 20px;
+            position: relative;
+        }
+        .section-body li:before,
+        .section-body .bullet-item:before {
+            content: "•";
+            position: absolute;
+            left: 0;
+            color: #3b82f6;
+            font-weight: bold;
+            font-size: 16px;
+        }
+        .section-body h3,
+        .section-body h4 {
+            font-weight: 700;
+            color: #111827;
+            margin-top: 12px;
+            margin-bottom: 6px;
+            font-size: 14px;
+        }
+        .section-body h3:first-child,
+        .section-body h4:first-child {
+            margin-top: 0;
+        }
+        .section-empty {
+            color: #9ca3af;
+            font-style: italic;
+        }
+        
+        .no-details {
+            padding: 20px;
+            text-align: center;
+            color: #e74c3c;
+            background: #ffebee;
+            border-radius: 6px;
+            border: 1px solid #ffcdd2;
+        }
+        
+        .details-footer {
+            margin-top: 20px;
+            padding-top: 15px;
+            border-top: 1px solid #ddd;
+            font-size: 0.85em;
+            color: #666;
+            text-align: center;
+        }
+
+        .loading {
+            text-align: center;
+            padding: 40px;
+            color: #666;
+        }
+
+        .spinner {
+            border: 4px solid #f3f3f3;
+            border-top: 4px solid #667eea;
+            border-radius: 50%;
+            width: 40px;
+            height: 40px;
+            animation: spin 1s linear infinite;
+            margin: 0 auto 20px;
+        }
+
+        @keyframes spin {
+            0% { transform: rotate(0deg); }
+            100% { transform: rotate(360deg); }
+        }
+
+        .error {
+            background: #f8d7da;
+            color: #721c24;
+            padding: 15px;
+            border-radius: 8px;
+            margin-bottom: 20px;
+        }
+
+        .empty-state {
+            text-align: center;
+            padding: 60px 20px;
+            color: #666;
+        }
+
+        .empty-state svg {
+            width: 100px;
+            height: 100px;
+            margin-bottom: 20px;
+            opacity: 0.3;
+        }
+        
+        /* Summary styles */
+        .summary-btn {
+            background: #10b981;
+            color: white;
+            border: none;
+            padding: 8px 16px;
+            border-radius: 6px;
+            cursor: pointer;
+            font-size: 0.9em;
+            font-weight: 600;
+            margin-left: 10px;
+            transition: background 0.2s;
+        }
+        .summary-btn:hover {
+            background: #059669;
+        }
+        .summary-btn:disabled {
+            background: #9ca3af;
+            cursor: not-allowed;
+        }
+        .summary-container {
+            margin-top: 20px;
+            padding: 20px;
+            background: white;
+            border-radius: 8px;
+            border: 1px solid #e5e7eb;
+            box-shadow: 0 1px 3px rgba(0, 0, 0, 0.1);
+        }
+        .summary-header {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            margin-bottom: 20px;
+            padding-bottom: 15px;
+            border-bottom: 2px solid #10b981;
+        }
+        .summary-header h3 {
+            margin: 0;
+            color: #2c3e50;
+            font-size: 1.3em;
+        }
+        .summary-actions {
+            display: flex;
+            gap: 10px;
+        }
+        .summary-actions button {
+            padding: 6px 12px;
+            border: 1px solid #d1d5db;
+            border-radius: 6px;
+            background: white;
+            cursor: pointer;
+            font-size: 0.85em;
+            transition: all 0.2s;
+        }
+        .summary-actions button:hover {
+            background: #f9fafb;
+            border-color: #9ca3af;
+        }
+        .summary-content {
+            font-size: 14px;
+            line-height: 1.8;
+            color: #374151;
+            white-space: pre-wrap;
+            word-wrap: break-word;
+        }
+        .summary-content strong {
+            font-weight: 700;
+            color: #111827;
+        }
+        @media print {
+            .summary-actions {
+                display: none;
+            }
+            .summary-container {
+                border: none;
+                box-shadow: none;
+            }
+        }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <div class="header">
+            <h1>🔍 GEM Tender Search</h1>
+            <p>Search government tenders using natural language</p>
+        </div>
+
+        <div class="search-container">
+            <div class="search-box">
+                <input 
+                    type="text" 
+                    id="searchInput" 
+                    class="search-input" 
+                    placeholder="Try: 'Find computer tenders ending next month' or 'Show me high-value service bids'"
+                >
+                <button id="searchBtn" class="search-btn" onclick="performSearch()">Search</button>
+            </div>
+
+            <div class="search-type">
+                <label>
+                    <input type="radio" name="searchType" value="natural" checked>
+                    Natural Language
+                </label>
+                <label>
+                    <input type="radio" name="searchType" value="keyword">
+                    Keyword Only
+                </label>
+            </div>
+
+            <div class="examples">
+                <h3>Example Queries</h3>
+                <div class="example-queries">
+                    <button class="example-btn" onclick="setQuery('Find computer tenders ending next month')">
+                        Find computer tenders ending next month
+                    </button>
+                    <button class="example-btn" onclick="setQuery('Show me high-value service bids')">
+                        Show me high-value service bids
+                    </button>
+                    <button class="example-btn" onclick="setQuery('Search for furniture tenders above 50 lakhs')">
+                        Search for furniture tenders above 50 lakhs
+                    </button>
+                    <button class="example-btn" onclick="setQuery('Find all product bids from Ministry of Defence')">
+                        Find all product bids from Ministry of Defence
+                    </button>
+                </div>
+            </div>
+        </div>
+
+        <div id="resultsContainer" class="results-container">
+            <div id="resultsContent"></div>
+        </div>
+    </div>
+
+    <script>
+        function setQuery(query) {
+            document.getElementById('searchInput').value = query;
+        }
+
+        async function performSearch() {
+            const query = document.getElementById('searchInput').value.trim();
+            const searchType = document.querySelector('input[name="searchType"]:checked').value;
+            const searchBtn = document.getElementById('searchBtn');
+            const resultsContainer = document.getElementById('resultsContainer');
+            const resultsContent = document.getElementById('resultsContent');
+
+            if (!query) {
+                alert('Please enter a search query');
+                return;
+            }
+
+            // Disable button and show loading
+            searchBtn.disabled = true;
+            searchBtn.textContent = 'Searching...';
+            resultsContainer.classList.add('show');
+            resultsContent.innerHTML = `
+                <div class="loading">
+                    <div class="spinner"></div>
+                    <p>Searching for tenders... This may take a moment.</p>
+                </div>
+            `;
+
+            try {
+                const response = await fetch('/api/search', {
+                    method: 'POST',
+                    headers: {
+                        'Content-Type': 'application/json',
+                    },
+                    body: JSON.stringify({
+                        query: query,
+                        type: searchType
+                    })
+                });
+
+                const data = await response.json();
+
+                if (data.success) {
+                    displayResults(data.results, data.count);
+                } else {
+                    resultsContent.innerHTML = `
+                        <div class="error">
+                            <strong>Error:</strong> ${data.error || 'Search failed'}
+                        </div>
+                    `;
+                }
+            } catch (error) {
+                resultsContent.innerHTML = `
+                    <div class="error">
+                        <strong>Error:</strong> ${error.message}
+                    </div>
+                `;
+            } finally {
+                searchBtn.disabled = false;
+                searchBtn.textContent = 'Search';
+            }
+        }
+
+        function displayResults(results, count) {
+            const resultsContent = document.getElementById('resultsContent');
+            const resultsContainer = document.getElementById('resultsContainer');
+            
+            // Store results globally for summary generation
+            currentSearchResults = results;
+
+            if (results.length === 0) {
+                resultsContent.innerHTML = `
+                    <div class="empty-state">
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor">
+                            <circle cx="11" cy="11" r="8"></circle>
+                            <path d="m21 21-4.35-4.35"></path>
+                        </svg>
+                        <h3>No results found</h3>
+                        <p>Try adjusting your search query</p>
+                    </div>
+                `;
+                return;
+            }
+
+            let html = `
+                <div class="results-header">
+                    <div class="results-count">Found ${count} tender${count !== 1 ? 's' : ''}</div>
+                </div>
+            `;
+
+            results.forEach(bid => {
+                // Map status to appropriate CSS class
+                let statusClass = 'status-unknown'; // default
+                const status = (bid.status || 'unknown').toLowerCase();
+                if (status === 'ongoing') {
+                    statusClass = 'status-ongoing';
+                } else if (status === 'closed') {
+                    statusClass = 'status-closed';
+                } else if (status === 'cancelled') {
+                    statusClass = 'status-cancelled';
+                } else {
+                    statusClass = 'status-unknown';
+                }
+                // Dates are now strings from GeM (e.g., "DD-MM-YYYY HH:MM"), not ISO format
+                // Display them as-is, or try to parse if they're in a parseable format
+                let endDate = 'N/A';
+                let startDate = 'N/A';
+                if (bid.end_date) {
+                    try {
+                        // Try to parse if it's ISO format, otherwise display as-is
+                        const parsed = new Date(bid.end_date);
+                        if (!isNaN(parsed.getTime())) {
+                            endDate = parsed.toLocaleDateString();
+                        } else {
+                            endDate = bid.end_date; // Display raw string
+                        }
+                    } catch (e) {
+                        endDate = bid.end_date; // Display raw string
+                    }
+                }
+                if (bid.start_date) {
+                    try {
+                        const parsed = new Date(bid.start_date);
+                        if (!isNaN(parsed.getTime())) {
+                            startDate = parsed.toLocaleDateString();
+                        } else {
+                            startDate = bid.start_date; // Display raw string
+                        }
+                    } catch (e) {
+                        startDate = bid.start_date; // Display raw string
+                    }
+                }
+
+                html += `
+                    <div class="bid-card">
+                        <div class="bid-header">
+                            <div class="bid-number">${bid.bid_number || 'N/A'}</div>
+                            <div class="bid-status ${statusClass}">${bid.status}</div>
+                        </div>
+                        <div class="bid-info">
+                            <div class="info-item">
+                                <div class="info-label">Items</div>
+                                <div class="info-value">${bid.items || 'N/A'}</div>
+                            </div>
+                            <div class="info-item">
+                                <div class="info-label">Quantity</div>
+                                <div class="info-value">${bid.quantity || 'N/A'}</div>
+                            </div>
+                            <div class="info-item">
+                                <div class="info-label">Department</div>
+                                <div class="info-value">${bid.department || 'N/A'}</div>
+                            </div>
+                            <div class="info-item">
+                                <div class="info-label">Organization</div>
+                                <div class="info-value">${bid.organization || 'N/A'}</div>
+                            </div>
+                            <div class="info-item">
+                                <div class="info-label">Start Date</div>
+                                <div class="info-value">${startDate}</div>
+                            </div>
+                            <div class="info-item">
+                                <div class="info-label">End Date</div>
+                                <div class="info-value">${endDate}</div>
+                            </div>
+                        </div>
+                        ${bid.ra_number ? `<div style="margin-top: 10px; font-size: 13px; color: #666;">RA Number: ${bid.ra_number}</div>` : ''}
+                        <div class="bid-actions">
+                            <button onclick="downloadBidDocument('${(bid.bid_number || '').replace(/'/g, "\\'")}', '${getBidDocumentUrl(bid).replace(/'/g, "\\'")}')" class="action-btn">📥 Download Bid Document</button>
+                            ${bid.ra_document_url ? `<a href="${bid.ra_document_url}" target="_blank" class="action-btn">View RA Document</a>` : ''}
+                            <button onclick="extractTenderDetails('${(bid.bid_number || '').replace(/'/g, "\\'")}', '${getBidDocumentUrl(bid)}')" class="action-btn extract-btn">Extract Details (RAG)</button>
+                        </div>
+                        <div id="details-${(bid.bid_number || '').replace(/[^a-zA-Z0-9]/g, '_')}" class="tender-details" style="display: none; margin-top: 15px; padding: 15px; background: #f8f9fa; border-radius: 8px;"></div>
+                        <div id="summary-${(bid.bid_number || '').replace(/[^a-zA-Z0-9]/g, '_')}" class="summary-container" style="display: none; margin-top: 15px;"></div>
+                        <div id="brief-${(bid.bid_number || '').replace(/[^a-zA-Z0-9]/g, '_')}" class="summary-container" style="display: none; margin-top: 15px;"></div>
+                    </div>
+                `;
+            });
+
+            resultsContent.innerHTML = html;
+        }
+
+        // Allow Enter key to trigger search
+        document.getElementById('searchInput').addEventListener('keypress', function(e) {
+            if (e.key === 'Enter') {
+                performSearch();
+            }
+        });
+
+        // Get bid document URL - construct from bid number if not available
+        function getBidDocumentUrl(bid) {
+            if (bid.bid_document_url && bid.bid_document_url !== 'null' && bid.bid_document_url !== '') {
+                return bid.bid_document_url.replace(/'/g, "\\'");
+            }
+            // Construct URL from bid number (GEM pattern)
+            // Extract the numeric ID from bid number like GEM/2025/B/6969178 -> 6969178
+            const bidNum = bid.bid_number || '';
+            const match = bidNum.match(/(\d{7,})/);  // Look for 7+ digit number
+            if (match) {
+                return `https://bidplus.gem.gov.in/showbidDocument/${match[1]}`;
+            }
+            // Fallback: use the full bid number
+            return `https://bidplus.gem.gov.in/all-bids`;
+        }
+
+        // Download bid document PDF
+        async function downloadBidDocument(bidNumber, pdfUrl) {
+            const downloadBtn = event.target;
+            const originalText = downloadBtn.textContent;
+            
+            // Show loading state
+            downloadBtn.disabled = true;
+            downloadBtn.textContent = 'Downloading...';
+            
+            try {
+                const response = await fetch('/api/download-bid-document', {
+                    method: 'POST',
+                    headers: {
+                        'Content-Type': 'application/json'
+                    },
+                    body: JSON.stringify({
+                        pdf_url: pdfUrl,
+                        bid_number: bidNumber
+                    })
+                });
+                
+                if (!response.ok) {
+                    const errorData = await response.json();
+                    throw new Error(errorData.error || 'Failed to download document');
+                }
+                
+                // Get the PDF blob
+                const blob = await response.blob();
+                
+                // Create download link
+                const url = URL.createObjectURL(blob);
+                const a = document.createElement('a');
+                a.href = url;
+                a.download = `Bid_Document_${bidNumber.replace(/[^a-zA-Z0-9]/g, '_')}.pdf`;
+                document.body.appendChild(a);
+                a.click();
+                document.body.removeChild(a);
+                URL.revokeObjectURL(url);
+                
+            } catch (error) {
+                alert('Failed to download document: ' + error.message);
+            } finally {
+                downloadBtn.disabled = false;
+                downloadBtn.textContent = originalText;
+            }
+        }
+
+        // Extract tender details from PDF using browser-based download
+        async function extractTenderDetails(bidNumber, pdfUrl) {
+            const safeId = bidNumber.replace(/[^a-zA-Z0-9]/g, '_');
+            const detailsDiv = document.getElementById(`details-${safeId}`);
+            const extractBtn = event.target;
+            
+            // Show loading state
+            extractBtn.disabled = true;
+            extractBtn.textContent = 'Extracting...';
+            detailsDiv.style.display = 'block';
+            detailsDiv.innerHTML = '<div class="loading"><div class="spinner"></div>Downloading PDF and extracting details (30-60 seconds)...</div>';
+            
+            try {
+                // Use direct URL download (faster and more reliable than browser-based)
+                // Browser-based approach causes async/event loop issues with Flask
+                const response = await fetch('/api/tender-details', {
+                    method: 'POST',
+                    headers: {
+                        'Content-Type': 'application/json'
+                    },
+                    body: JSON.stringify({
+                        pdf_url: pdfUrl,  // Use direct URL download
+                        tender_id: bidNumber,
+                        use_rag: true
+                    })
+                });
+                
+                const data = await response.json();
+                
+                if (data.success) {
+                    // Get bid data from the current search results
+                    const bidData = getBidDataFromResults(bidNumber);
+                    displayTenderDetails(bidNumber, data.details, bidData);
+                } else {
+                    detailsDiv.innerHTML = `<div class="error">Error: ${data.error || 'Failed to extract details'}</div>`;
+                }
+            } catch (error) {
+                detailsDiv.innerHTML = `<div class="error">Error: ${error.message}</div>`;
+            } finally {
+                extractBtn.disabled = false;
+                extractBtn.textContent = 'Extract Details';
+            }
+        }
+
+        // Store bid and details data for summary generation
+        const tenderDataCache = {};
+        let currentSearchResults = []; // Store current search results globally
+        
+        // Display extracted tender details with card-based layout
+        function displayTenderDetails(bidNumber, details, bidData = null) {
+            const safeId = bidNumber.replace(/[^a-zA-Z0-9]/g, '_');
+            const detailsDiv = document.getElementById(`details-${safeId}`);
+            
+            // Store data for summary generation
+            if (bidData) {
+                tenderDataCache[bidNumber] = { bid: bidData, details: details };
+            }
+            
+            const sections = [
+                { key: 'scope_of_work', label: 'Scope of Work', icon: '📋' },
+                { key: 'technical_specification', label: 'Technical Specification', icon: '⚙️' },
+                { key: 'eligibility_criteria', label: 'Eligibility Criteria', icon: '✅' },
+                { key: 'supply_delivery_conditions', label: 'Supply & Delivery Conditions', icon: '🚚' },
+                { key: 'commercial_terms', label: 'Commercial Terms', icon: '💰' },
+                { key: 'warranty_cmc', label: 'Warranty & CMC', icon: '🛡️' },
+                { key: 'other_details', label: 'Other Details', icon: '📝' }
+            ];
+            
+            let html = '<div class="tender-details-header">';
+            html += '<div style="display: flex; align-items: center; gap: 10px;">';
+            html += '<h3>📊 Extracted Tender Details</h3>';
+            if (details.extraction_method) {
+                let methodBadge, badgeClass;
+                if (details.extraction_method === 'full_doc') {
+                    methodBadge = '✅ FULL_DOC';
+                    badgeClass = 'full-doc';
+                } else if (details.extraction_method === 'rag') {
+                    methodBadge = '✅ RAG';
+                    badgeClass = 'rag';
+                } else if (details.extraction_method === 'rag_raw') {
+                    methodBadge = '⚠️ RAG (Raw)';
+                    badgeClass = 'rag-raw';
+                } else if (details.extraction_method === 'llm_direct') {
+                    methodBadge = '🤖 Direct LLM';
+                    badgeClass = 'llm-direct';
+                } else if (details.extraction_method === 'download_error') {
+                    methodBadge = '⚠️ Download Error';
+                    badgeClass = 'rag-raw';
+                } else {
+                    methodBadge = '❓ Unknown';
+                    badgeClass = '';
+                }
+                html += `<span class="method-badge ${badgeClass}">${methodBadge}</span>`;
+            }
+            // Add Generate Summary / Brief buttons (disable when we had a download error)
+            const hasData = tenderDataCache[bidNumber] && tenderDataCache[bidNumber].bid && details.extraction_method !== 'download_error';
+            html += `<button class="summary-btn" onclick="generateSummary('${bidNumber.replace(/'/g, "\\'")}')" ${!hasData ? 'disabled title="Summary requires extracted tender details"' : ''}>📄 Generate Summary</button>`;
+            html += `<button class="summary-btn" onclick="generateBrief('${bidNumber.replace(/'/g, "\\'")}')" ${!hasData ? 'disabled title="Brief requires extracted tender details"' : ''}>📋 Prepare Tender Brief (PDF)</button>`;
+            html += '</div>';
+            html += '</div>';
+            
+            // If the PDF could not be downloaded from GeM, show a clear error and skip cards
+            if (details.extraction_method === 'download_error') {
+                const msg = details.other_details || 'Could not download PDF from GeM. The document link may be invalid, removed, or require login.';
+                html += `<div class="no-details error">📎 Document not accessible on GeM: ${escapeHtml(msg)}</div>`;
+                detailsDiv.innerHTML = html;
+                return;
+            }
+            
+            // Count found sections
+            const foundSections = sections.filter(s => {
+                const value = details[s.key];
+                return value && value.trim() !== '' && value !== 'null' && value !== null;
+            });
+            
+            if (foundSections.length === 0) {
+                html += '<div class="no-details">No details could be extracted from this document. The PDF might be scanned or have poor quality.</div>';
+            } else {
+                html += `<div class="details-summary">Found ${foundSections.length} of ${sections.length} sections</div>`;
+                html += '<div class="section-grid">';
+                
+                sections.forEach(section => {
+                    const value = details[section.key];
+                    const isEmpty = !value || value.trim() === '' || value === 'null' || value === null;
+                    
+                    html += `
+                        <div class="section-card">
+                            <div class="section-title">${section.label}</div>
+                            <div class="section-body">
+                    `;
+                    
+                    if (isEmpty) {
+                        html += '<span class="section-empty">Not found in document</span>';
+                    } else {
+                        html += escapeHtml(value);
+                    }
+                    
+                    html += `
+                            </div>
+                        </div>
+                    `;
+                });
+                
+                html += '</div>';
+            }
+            
+            // Metadata footer
+            if (details.sections_found && details.sections_found.length > 0) {
+                html += `<div class="details-footer">
+                    <small>Extracted sections: ${details.sections_found.join(', ')}</small>
+                </div>`;
+            }
+            
+            detailsDiv.innerHTML = html;
+            
+            // Format the content with JavaScript (same as PDF tester)
+            formatSectionContent(detailsDiv);
+        }
+        
+        // Format section content with proper bullet points and bold headings (from PDF tester)
+        function formatSectionContent(container) {
+            const sectionBodies = container.querySelectorAll('.section-body');
+            
+            sectionBodies.forEach(function(body) {
+                // Skip if empty
+                if (body.querySelector('.section-empty')) {
+                    return;
+                }
+                
+                let rawContent = body.textContent || body.innerText || '';
+                
+                if (!rawContent || rawContent.trim() === '' || rawContent.toLowerCase() === 'null') {
+                    return;
+                }
+                
+                // Split by lines
+                let lines = rawContent.split('\n');
+                let formatted = [];
+                
+                for (let i = 0; i < lines.length; i++) {
+                    let line = lines[i].trim();
+                    
+                    if (!line) {
+                        formatted.push('<br>');
+                        continue;
+                    }
+                    
+                    // Convert bullet points (• or - or *) to styled bullet items
+                    if (/^[•\-\*]\s+/.test(line)) {
+                        line = line.replace(/^[•\-\*]\s+/, '');
+                        formatted.push('<div class="bullet-item">' + escapeHtml(line) + '</div>');
+                    }
+                    // Convert numbered lists to bold
+                    else if (/^\d+\.\s+/.test(line)) {
+                        formatted.push('<strong>' + escapeHtml(line) + '</strong>');
+                    }
+                    // Convert label: value pairs to bold labels
+                    else if (/^[^:•\n]+:\s+/.test(line) && !line.includes('http')) {
+                        let parts = line.split(':');
+                        if (parts.length === 2 && parts[0].length < 50) {
+                            formatted.push('<strong>' + escapeHtml(parts[0]) + ':</strong> ' + escapeHtml(parts[1]));
+                        } else {
+                            formatted.push(escapeHtml(line));
+                        }
+                    }
+                    // Convert **bold** markers
+                    else if (line.includes('**')) {
+                        line = line.replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>');
+                        formatted.push(line);
+                    }
+                    // Regular line
+                    else {
+                        formatted.push(escapeHtml(line));
+                    }
+                }
+                
+                body.innerHTML = formatted.join('<br>');
+            });
+        }
+        
+        // Escape HTML to prevent XSS
+        function escapeHtml(text) {
+            const div = document.createElement('div');
+            div.textContent = text;
+            return div.innerHTML;
+        }
+        
+        // Get bid data from current search results
+        function getBidDataFromResults(bidNumber) {
+            // First try to find in stored search results
+            const bid = currentSearchResults.find(b => b.bid_number === bidNumber);
+            if (bid) {
+                return bid;
+            }
+            
+            // Fallback: Try to extract from DOM
+            const resultsContent = document.getElementById('resultsContent');
+            if (!resultsContent) return null;
+            
+            const bidCards = resultsContent.querySelectorAll('.bid-card');
+            for (let card of bidCards) {
+                const bidNumElement = card.querySelector('.bid-number');
+                if (bidNumElement && bidNumElement.textContent.trim() === bidNumber) {
+                    // Extract bid data from the card
+                    const bidData = {
+                        bid_number: bidNumber,
+                        ra_number: card.querySelector('[style*="RA Number"]')?.textContent.replace('RA Number: ', '') || null,
+                        items: card.querySelector('.info-item .info-value')?.textContent || null,
+                        quantity: Array.from(card.querySelectorAll('.info-item .info-value'))[1]?.textContent || null,
+                        department: Array.from(card.querySelectorAll('.info-item .info-value'))[2]?.textContent || null,
+                        organization: Array.from(card.querySelectorAll('.info-item .info-value'))[3]?.textContent || null,
+                        start_date: Array.from(card.querySelectorAll('.info-item .info-value'))[4]?.textContent || null,
+                        end_date: Array.from(card.querySelectorAll('.info-item .info-value'))[5]?.textContent || null,
+                        bid_type: null,
+                        status: card.querySelector('.bid-status')?.textContent || 'unknown',
+                        bid_document_url: card.querySelector('a[href*="bidDocument"]')?.href || null,
+                        ra_document_url: card.querySelector('a[href*="raDocument"]')?.href || null,
+                        corrigendum_url: null
+                    };
+                    return bidData;
+                }
+            }
+            return null;
+        }
+        
+        // Generate tender summary
+        async function generateSummary(bidNumber) {
+            const safeId = bidNumber.replace(/[^a-zA-Z0-9]/g, '_');
+            const summaryDiv = document.getElementById(`summary-${safeId}`);
+            const summaryBtn = event.target;
+            
+            // Check if we have the required data
+            const cachedData = tenderDataCache[bidNumber];
+            if (!cachedData || !cachedData.bid) {
+                alert('Bid data not available. Please ensure the tender was found via search.');
+                return;
+            }
+            
+            // Show loading state
+            summaryBtn.disabled = true;
+            summaryBtn.textContent = 'Generating...';
+            summaryDiv.style.display = 'block';
+            summaryDiv.innerHTML = '<div class="loading"><div class="spinner"></div>Generating summary...</div>';
+            
+            try {
+                const response = await fetch('/api/tender-summary', {
+                    method: 'POST',
+                    headers: {
+                        'Content-Type': 'application/json'
+                    },
+                    body: JSON.stringify({
+                        bid: cachedData.bid,
+                        details: cachedData.details
+                    })
+                });
+                
+                const data = await response.json();
+                
+                if (data.success) {
+                    displaySummary(bidNumber, data.summary);
+                } else {
+                    summaryDiv.innerHTML = `<div class="error">Error: ${data.error || 'Failed to generate summary'}</div>`;
+                }
+            } catch (error) {
+                summaryDiv.innerHTML = `<div class="error">Error: ${error.message}</div>`;
+            } finally {
+                summaryBtn.disabled = false;
+                summaryBtn.textContent = '📄 Generate Summary';
+            }
+        }
+        
+        // Display generated summary
+        function displaySummary(bidNumber, summary) {
+            const safeId = bidNumber.replace(/[^a-zA-Z0-9]/g, '_');
+            const summaryDiv = document.getElementById(`summary-${safeId}`);
+            
+            // Format summary text (convert markdown-style formatting to HTML)
+            let formattedSummary = escapeHtml(summary);
+            
+            // Convert **bold** to <strong>
+            formattedSummary = formattedSummary.replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>');
+            
+            // Convert bullet points (•) to styled list items
+            formattedSummary = formattedSummary.replace(/^•\s+(.+)$/gm, '<div class="bullet-item">$1</div>');
+            
+            // Convert separators (━━━) to styled divs
+            formattedSummary = formattedSummary.replace(/━+/g, '<div style="border-top: 2px solid #e5e7eb; margin: 20px 0;"></div>');
+            
+            // Preserve line breaks
+            formattedSummary = formattedSummary.replace(/\n/g, '<br>');
+            
+            const html = `
+                <div class="summary-header">
+                    <h3>📄 Tender Summary</h3>
+                    <div class="summary-actions">
+                        <button onclick="printSummary('${safeId}')">🖨️ Print</button>
+                        <button onclick="downloadSummary('${bidNumber.replace(/'/g, "\\'")}', '${safeId}')">💾 Download</button>
+                    </div>
+                </div>
+                <div class="summary-content" id="summary-content-${safeId}">
+                    ${formattedSummary}
+                </div>
+            `;
+            
+            summaryDiv.innerHTML = html;
+        }
+        
+        // Print summary
+        function printSummary(safeId) {
+            const summaryContent = document.getElementById(`summary-content-${safeId}`);
+            if (!summaryContent) return;
+            
+            const printWindow = window.open('', '_blank');
+            printWindow.document.write(`
+                <!DOCTYPE html>
+                <html>
+                <head>
+                    <title>Tender Summary</title>
+                    <style>
+                        body {
+                            font-family: Arial, sans-serif;
+                            line-height: 1.6;
+                            color: #333;
+                            max-width: 800px;
+                            margin: 40px auto;
+                            padding: 20px;
+                        }
+                        h1, h2, h3 {
+                            color: #2c3e50;
+                        }
+                        strong {
+                            font-weight: 700;
+                        }
+                        .bullet-item {
+                            margin: 6px 0;
+                            padding-left: 20px;
+                            position: relative;
+                        }
+                        .bullet-item:before {
+                            content: "•";
+                            position: absolute;
+                            left: 0;
+                            color: #3b82f6;
+                            font-weight: bold;
+                        }
+                        @media print {
+                            body {
+                                margin: 0;
+                                padding: 20px;
+                            }
+                        }
+                    </style>
+                </head>
+                <body>
+                    ${summaryContent.innerHTML}
+                </body>
+                </html>
+            `);
+            printWindow.document.close();
+            printWindow.print();
+        }
+        
+        // Download summary as text file
+        function downloadSummary(bidNumber, safeId) {
+            const summaryContent = document.getElementById(`summary-content-${safeId}`);
+            if (!summaryContent) return;
+            
+            // Get plain text (remove HTML tags)
+            const tempDiv = document.createElement('div');
+            tempDiv.innerHTML = summaryContent.innerHTML;
+            const plainText = tempDiv.textContent || tempDiv.innerText || '';
+            
+            // Create download link
+            const blob = new Blob([plainText], { type: 'text/plain' });
+            const url = URL.createObjectURL(blob);
+            const a = document.createElement('a');
+            a.href = url;
+            a.download = `Tender_Summary_${bidNumber.replace(/[^a-zA-Z0-9]/g, '_')}.txt`;
+            document.body.appendChild(a);
+            a.click();
+            document.body.removeChild(a);
+            URL.revokeObjectURL(url);
+        }
+        
+        // Generate tender brief and immediately trigger PDF download (no on-screen overview)
+        async function generateBrief(bidNumber) {
+            const safeId = bidNumber.replace(/[^a-zA-Z0-9]/g, '_');
+            const briefDiv = document.getElementById(`brief-${safeId}`);
+            const briefBtn = event.target;
+            
+            // Check if we have the required data
+            const cachedData = tenderDataCache[bidNumber];
+            if (!cachedData || !cachedData.bid) {
+                alert('Bid data not available. Please ensure the tender was found via search.');
+                return;
+            }
+            
+            // Show loading state
+            briefBtn.disabled = true;
+            briefBtn.textContent = 'Preparing...';
+            if (briefDiv) {
+                briefDiv.style.display = 'block';
+                briefDiv.innerHTML = '<div class="loading"><div class="spinner"></div>Preparing tender brief PDF...</div>';
+            }
+            
+            try {
+                // First, generate structured brief JSON (2 LLM calls on backend)
+                const response = await fetch('/api/tender-brief', {
+                    method: 'POST',
+                    headers: {
+                        'Content-Type': 'application/json'
+                    },
+                    body: JSON.stringify({
+                        bid: cachedData.bid,
+                        details: cachedData.details
+                    })
+                });
+                
+                const data = await response.json();
+                
+                if (data.success) {
+                    // Cache brief JSON for this bid
+                    cachedData.brief = data.brief;
+                    // Immediately trigger PDF download (no UI overview)
+                    await downloadBrief(bidNumber, safeId);
+                    if (briefDiv) {
+                        briefDiv.style.display = 'none';
+                    }
+                } else {
+                    if (briefDiv) {
+                        briefDiv.innerHTML = `<div class="error">Error: ${data.error || 'Failed to generate brief'}</div>`;
+                    } else {
+                        alert('Failed to generate brief: ' + (data.error || 'Unknown error'));
+                    }
+                }
+            } catch (error) {
+                if (briefDiv) {
+                    briefDiv.innerHTML = `<div class="error">Error: ${error.message}</div>`;
+                } else {
+                    alert('Error generating brief: ' + error.message);
+                }
+            } finally {
+                briefBtn.disabled = false;
+                briefBtn.textContent = '📋 Prepare Tender Brief (PDF)';
+            }
+        }
+        
+        // Display generated brief
+        function displayBrief(bidNumber, brief) {
+            const safeId = bidNumber.replace(/[^a-zA-Z0-9]/g, '_');
+            const briefDiv = document.getElementById(`brief-${safeId}`);
+            
+            // Cache brief JSON so we can generate a PDF on the backend without extra LLM calls
+            if (!tenderDataCache[bidNumber]) {
+                tenderDataCache[bidNumber] = { bid: null, details: null };
+            }
+            tenderDataCache[bidNumber].brief = brief;
+            
+            // Get recommendation badge color
+            let recColor = '#6b7280';
+            if (brief.recommendation === 'GO') recColor = '#10b981';
+            else if (brief.recommendation === 'NO-GO') recColor = '#ef4444';
+            else recColor = '#f59e0b';
+            
+            // Get risk level color
+            function getRiskColor(risk) {
+                if (risk === 'HIGH') return '#ef4444';
+                if (risk === 'MEDIUM') return '#f59e0b';
+                return '#10b981';
+            }
+            
+            let html = `
+                <div class="summary-header">
+                    <h3>📋 Tender Brief - Prima Facie Scrutiny</h3>
+                    <div class="summary-actions">
+                        <button onclick="printBrief('${safeId}')">🖨️ Print</button>
+                        <button onclick="downloadBrief('${bidNumber.replace(/'/g, "\\'")}', '${safeId}')">💾 Download</button>
+                    </div>
+                </div>
+                <div class="summary-content" id="brief-content-${safeId}">
+                    <div style="margin-bottom: 20px; padding: 15px; background: #f0f9ff; border-left: 4px solid ${recColor}; border-radius: 4px;">
+                        <div style="font-size: 18px; font-weight: 700; color: ${recColor}; margin-bottom: 8px;">
+                            Recommendation: ${brief.recommendation}
+                        </div>
+                        <div style="color: #374151; line-height: 1.6;">
+                            ${escapeHtml(brief.executive_summary)}
+                        </div>
+                    </div>
+                    
+                    ${brief.key_concerns && brief.key_concerns.length > 0 ? `
+                    <div style="margin-bottom: 20px;">
+                        <h4 style="color: #ef4444; margin-bottom: 10px;">⚠️ Key Concerns</h4>
+                        <ul style="margin-left: 20px;">
+                            ${brief.key_concerns.map(c => `<li>${escapeHtml(c)}</li>`).join('')}
+                        </ul>
+                    </div>
+                    ` : ''}
+                    
+                    <div style="margin-bottom: 20px;">
+                        <h4 style="color: #111827; margin-bottom: 10px; border-bottom: 2px solid #e5e7eb; padding-bottom: 8px;">Scope Analysis</h4>
+                        <div style="white-space: pre-wrap; line-height: 1.7;">${escapeHtml(brief.scope_analysis)}</div>
+                    </div>
+                    
+                    ${brief.eligibility_assessment ? `
+                    <div style="margin-bottom: 20px;">
+                        <h4 style="color: #111827; margin-bottom: 10px; border-bottom: 2px solid #e5e7eb; padding-bottom: 8px;">Eligibility Assessment</h4>
+                        <div style="white-space: pre-wrap; line-height: 1.7;">${escapeHtml(brief.eligibility_assessment.summary || JSON.stringify(brief.eligibility_assessment, null, 2))}</div>
+                        ${brief.eligibility_assessment.feasibility ? `<div style="margin-top: 10px; color: ${getRiskColor(brief.eligibility_assessment.feasibility)}; font-weight: 600;">Feasibility: ${brief.eligibility_assessment.feasibility}</div>` : ''}
+                    </div>
+                    ` : ''}
+                    
+                    ${brief.technical_feasibility ? `
+                    <div style="margin-bottom: 20px;">
+                        <h4 style="color: #111827; margin-bottom: 10px; border-bottom: 2px solid #e5e7eb; padding-bottom: 8px;">Technical Feasibility</h4>
+                        <div style="white-space: pre-wrap; line-height: 1.7;">${escapeHtml(brief.technical_feasibility.summary || JSON.stringify(brief.technical_feasibility, null, 2))}</div>
+                        ${brief.technical_feasibility.feasibility ? `<div style="margin-top: 10px; color: ${getRiskColor(brief.technical_feasibility.feasibility)}; font-weight: 600;">Feasibility: ${brief.technical_feasibility.feasibility}</div>` : ''}
+                    </div>
+                    ` : ''}
+                    
+                    ${brief.commercial_analysis ? `
+                    <div style="margin-bottom: 20px;">
+                        <h4 style="color: #111827; margin-bottom: 10px; border-bottom: 2px solid #e5e7eb; padding-bottom: 8px;">Commercial Analysis</h4>
+                        <div style="white-space: pre-wrap; line-height: 1.7;">${escapeHtml(brief.commercial_analysis.summary || JSON.stringify(brief.commercial_analysis, null, 2))}</div>
+                        ${brief.commercial_analysis.feasibility ? `<div style="margin-top: 10px; color: ${getRiskColor(brief.commercial_analysis.feasibility)}; font-weight: 600;">Feasibility: ${brief.commercial_analysis.feasibility}</div>` : ''}
+                    </div>
+                    ` : ''}
+                    
+                    ${brief.risk_assessment ? `
+                    <div style="margin-bottom: 20px;">
+                        <h4 style="color: #111827; margin-bottom: 10px; border-bottom: 2px solid #e5e7eb; padding-bottom: 8px;">Risk Assessment</h4>
+                        <div style="display: grid; grid-template-columns: repeat(2, 1fr); gap: 10px; margin-bottom: 10px;">
+                            ${brief.risk_assessment.compliance_risk ? `<div>Compliance Risk: <span style="color: ${getRiskColor(brief.risk_assessment.compliance_risk)}; font-weight: 600;">${brief.risk_assessment.compliance_risk}</span></div>` : ''}
+                            ${brief.risk_assessment.timeline_risk ? `<div>Timeline Risk: <span style="color: ${getRiskColor(brief.risk_assessment.timeline_risk)}; font-weight: 600;">${brief.risk_assessment.timeline_risk}</span></div>` : ''}
+                            ${brief.risk_assessment.commercial_risk ? `<div>Commercial Risk: <span style="color: ${getRiskColor(brief.risk_assessment.commercial_risk)}; font-weight: 600;">${brief.risk_assessment.commercial_risk}</span></div>` : ''}
+                            ${brief.risk_assessment.technical_risk ? `<div>Technical Risk: <span style="color: ${getRiskColor(brief.risk_assessment.technical_risk)}; font-weight: 600;">${brief.risk_assessment.technical_risk}</span></div>` : ''}
+                        </div>
+                        ${brief.risk_assessment.overall_risk ? `<div style="margin-top: 10px; padding: 10px; background: #fef2f2; border-left: 4px solid ${getRiskColor(brief.risk_assessment.overall_risk)}; border-radius: 4px;">
+                            <strong>Overall Risk: <span style="color: ${getRiskColor(brief.risk_assessment.overall_risk)};">${brief.risk_assessment.overall_risk}</span></strong>
+                        </div>` : ''}
+                        ${brief.risk_assessment.risk_details ? `<div style="margin-top: 10px; white-space: pre-wrap; line-height: 1.7;">${escapeHtml(brief.risk_assessment.risk_details)}</div>` : ''}
+                    </div>
+                    ` : ''}
+                    
+                    ${brief.action_items && brief.action_items.length > 0 ? `
+                    <div style="margin-bottom: 20px;">
+                        <h4 style="color: #111827; margin-bottom: 10px; border-bottom: 2px solid #e5e7eb; padding-bottom: 8px;">Action Items</h4>
+                        <ul style="margin-left: 20px;">
+                            ${brief.action_items.map(item => `<li>${escapeHtml(item)}</li>`).join('')}
+                        </ul>
+                    </div>
+                    ` : ''}
+                </div>
+            `;
+            
+            briefDiv.innerHTML = html;
+        }
+        
+        // Print brief
+        function printBrief(safeId) {
+            const briefContent = document.getElementById(`brief-content-${safeId}`);
+            if (!briefContent) return;
+            
+            const printWindow = window.open('', '_blank');
+            printWindow.document.write(`
+                <!DOCTYPE html>
+                <html>
+                <head>
+                    <title>Tender Brief</title>
+                    <style>
+                        body { font-family: Arial, sans-serif; line-height: 1.6; color: #333; max-width: 800px; margin: 40px auto; padding: 20px; }
+                        h1, h2, h3, h4 { color: #2c3e50; }
+                        strong { font-weight: 700; }
+                        ul { margin: 8px 0; }
+                        @media print { body { margin: 0; padding: 20px; } }
+                    </style>
+                </head>
+                <body>
+                    ${briefContent.innerHTML}
+                </body>
+                </html>
+            `);
+            printWindow.document.close();
+            printWindow.print();
+        }
+        
+        // Download brief as PDF via backend (no extra LLM calls)
+        async function downloadBrief(bidNumber, safeId) {
+            const cached = tenderDataCache[bidNumber];
+            if (!cached || !cached.brief) {
+                alert('Tender brief data not available. Please generate the brief first.');
+                return;
+            }
+            
+            try {
+                const response = await fetch('/api/tender-brief-pdf', {
+                    method: 'POST',
+                    headers: {
+                        'Content-Type': 'application/json'
+                    },
+                    body: JSON.stringify({
+                        bid: cached.bid || null,
+                        brief: cached.brief,
+                        details: cached.details || null  // Include raw tender details for comprehensive PDF
+                    })
+                });
+                
+                if (!response.ok) {
+                    const errorText = await response.text();
+                    throw new Error(errorText || 'Failed to generate PDF');
+                }
+                
+                const blob = await response.blob();
+                const url = URL.createObjectURL(blob);
+                const a = document.createElement('a');
+                a.href = url;
+                a.download = `Tender_Brief_${bidNumber.replace(/[^a-zA-Z0-9]/g, '_')}.pdf`;
+                document.body.appendChild(a);
+                a.click();
+                document.body.removeChild(a);
+                URL.revokeObjectURL(url);
+            } catch (error) {
+                alert('Failed to download PDF: ' + error.message);
+            }
+        }
+    </script>
+</body>
+</html>
+
