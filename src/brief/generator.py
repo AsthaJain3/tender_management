@@ -129,6 +129,12 @@ class TenderBriefGenerator:
         
         bid = data["bid"]
         details = data["details"]
+        
+        print("===== DETAILS SENT TO TENDER BRIEF =====")
+        print(details.keys())
+        print(details.get("commercial_terms", "")[:500])
+        print(details.get("other_details", "")[:500])
+
         prompt = build_upper_prompt(bid, details)
         
         response = self.client.chat.completions.create(

@@ -79,6 +79,21 @@ def index():
     return render_template('index.html')
 
 
+@app.route('/sample-doc')
+def sample_doc():
+    """Serve the sample tender brief document"""
+    try:
+        # File is in the root directory, same level as run_web.py
+        # We assume the app is running from the root directory
+        file_path = os.path.abspath("Sample_Tender_Brief_Tender.docx")
+        if not os.path.exists(file_path):
+             return jsonify({'error': 'Sample file not found'}), 404
+        return send_file(file_path, as_attachment=False)
+    except Exception as e:
+        logger.error(f"Error serving sample doc: {e}")
+        return jsonify({'error': str(e)}), 500
+
+
 @app.route('/api/search', methods=['POST'])
 def search():
     """API endpoint for searching tenders"""
@@ -309,6 +324,53 @@ def generate_tender_brief():
         # Convert dicts to models
         try:
             bid = Bid(**bid_data)
+            
+            # --- START STEP 1 & 2: Post-processing derived facts ---
+            # We must do this on the raw dict before creating the Pydantic model
+            if "bid_details_table" in details_data and isinstance(details_data["bid_details_table"], list):
+                table_rows = details_data["bid_details_table"]
+                
+                # Helper to find value by label (case-insensitive)
+                def find_val(keywords):
+                    for row in table_rows:
+                        lbl = str(row.get("label", "")).lower()
+                        if any(k in lbl for k in keywords):
+                            return row.get("value")
+                    return None
+
+                derived = {}
+                
+                # Bid Validity
+                validity = find_val(["validity", "bid offer validity"])
+                if validity:
+                    derived["bid_validity"] = validity
+                    
+                # Technical Opening
+                tech_open = find_val(["bid opening", "technical bid opening"])
+                if tech_open:
+                    derived["technical_proposal_opening"] = tech_open
+                    
+                # Financial Opening
+                fin_open = find_val(["financial bid opening", "financial proposal"])
+                if fin_open:
+                    derived["financial_proposal_opening"] = fin_open
+                    
+                # Department
+                dept = find_val(["department", "ministry"])
+                if dept:
+                    derived["department"] = dept
+                    
+                # Organization
+                org = find_val(["organization", "organisation"])
+                if org:
+                    derived["organization"] = org
+
+                # Inject into details_data
+                if derived:
+                    logger.info(f"Injecting derived facts into details: {derived.keys()}")
+                    details_data["derived_facts"] = derived
+            # --- END STEP 1 & 2 ---
+
             details = TenderDetails(**details_data)
         except Exception as e:
             logger.error(f"Failed to parse bid/details: {e}", exc_info=True)
@@ -507,7 +569,12 @@ def generate_tender_brief_pdf():
         # Extract structured tender details (new format)
         structured_details = brief.get('tender_details_structured') or {}
         # Prefer a human-readable title (bid.items) over bid number
-        tender_title = structured_details.get('tender_title') or bid.get('items') or f"Tender Brief {bid.get('bid_number', 'Tender')}"
+        if structured_details.get('tender_title'):
+             tender_title = structured_details.get('tender_title')
+        elif bid.get('items'):
+             tender_title = f"Tender Brief : {bid.get('items')}"
+        else:
+             tender_title = f"Tender Brief : {bid.get('bid_number', 'Tender')}"
         project_details = structured_details.get('project_details') or {}
         reference_numbers = structured_details.get('reference_numbers') or {}
         bid_timeline = structured_details.get('bid_timeline') or {}
@@ -518,7 +585,7 @@ def generate_tender_brief_pdf():
         # Title (centered, bold)
         title_style_centered = ParagraphStyle('TitleCentered', parent=title_style, alignment=TA_CENTER)
         elements.append(Paragraph(f"<b>{tender_title}</b>", title_style_centered))
-        elements.append(Spacer(1, 0.3*inch))
+        elements.append(Spacer(1, 0.2*inch))
         
         # Attempt to extract contract period from details if not provided
         def extract_period_from_details(details_obj):
@@ -537,39 +604,32 @@ def generate_tender_brief_pdf():
                 pass
             return None
 
-        # Project Details Section - Always show, use fallbacks if structured details empty
-        elements.append(Paragraph("<b>Project Details:</b>", subheading_style))
-        project_table_data = []
+        # 1. Project Info (Text lines as requested)
+        # Bold Label: Value
+        project_label_style = ParagraphStyle('ProjectLabel', parent=styles['Normal'], fontSize=10, fontName='Helvetica-Bold', leading=14)
+        
         project_value = project_details.get('project') or details.get('scope_of_work') or bid.get('items') or 'Not found in document'
         department_value = project_details.get('department') or bid.get('department') or bid.get('organization') or 'Not found in document'
-        # period: structured -> details -> attempt regex extraction -> fallback
         period_value = project_details.get('period') or extract_period_from_details(details) or 'Not found in document'
-        
-        project_table_data.append(["Project", project_value[:200] if len(str(project_value)) > 200 else str(project_value)])
-        project_table_data.append(["Department", department_value])
-        project_table_data.append(["Period", period_value])
-        
-        project_table = create_table(project_table_data, [1.5*inch, 5*inch])
-        if project_table:
-            elements.append(project_table)
-        elements.append(Spacer(1, 0.15*inch))
-        
-        # Reference Numbers Section - Always show, use fallbacks if structured details empty
-        elements.append(Paragraph("<b>Reference Numbers:</b>", subheading_style))
-        ref_table_data = []
         rfp_ref_value = reference_numbers.get('rfp_reference') or bid.get('ra_number') or 'Not found in document'
         tender_id_value = reference_numbers.get('tender_id') or bid.get('bid_number') or 'Not found in document'
+
+        # Helper for key-value lines
+        def add_key_value(key, value):
+            # Using HTML for bold key
+            return Paragraph(f"<b>{key}:</b> {value}", normal_style)
+
+        elements.append(add_key_value("Project", project_value[:300] if len(str(project_value)) > 300 else str(project_value)))
+        elements.append(add_key_value("Department", department_value))
+        elements.append(add_key_value("Period", period_value))
+        elements.append(Spacer(1, 0.1*inch))
         
-        ref_table_data.append(["RFP Reference", rfp_ref_value])
-        ref_table_data.append(["Tender Id", tender_id_value])
-        
-        ref_table = create_table(ref_table_data, [1.5*inch, 5*inch])
-        if ref_table:
-            elements.append(ref_table)
+        elements.append(add_key_value("RFP Reference", rfp_ref_value))
+        elements.append(add_key_value("Tender Id", tender_id_value))
         elements.append(Spacer(1, 0.15*inch))
         
-        # Bid Submission Timeline Table - Always show, use fallbacks from bid dates
-        elements.append(Paragraph("<b>Bid Submission Details:</b>", subheading_style))
+        # 2. Bid Submission Details (Table)
+        elements.append(Paragraph("<b>Bid Submission Details</b>", subheading_style))
         timeline_table_data = [["Event", "Date"]]
         
         # Helper function to format date to "DD MMM YYYY"
@@ -619,22 +679,53 @@ def generate_tender_brief_pdf():
         timeline_table = create_table(timeline_table_data, [2.5*inch, 4*inch])
         if timeline_table:
             elements.append(timeline_table)
-        elements.append(Spacer(1, 0.2*inch))
+        elements.append(Spacer(1, 0.15*inch))
         
-        # Section 1: Executive Summary & Recommendation
-        rec = brief.get('recommendation', 'CONDITIONAL')
-        rec_color = colors.HexColor('#10b981') if rec == 'GO' else (colors.HexColor('#ef4444') if rec == 'NO-GO' else colors.HexColor('#f59e0b'))
-        rec_style = ParagraphStyle('RecStyle', parent=heading_style, textColor=rec_color)
-        elements.append(Paragraph(f"1. EXECUTIVE SUMMARY & RECOMMENDATION", rec_style))
-        # Use hex color format that ReportLab expects (without 0x prefix, with #)
-        rec_hex = rec_color.hexval().replace('0x', '#')
-        elements.append(Paragraph(f"<b>Decision:</b> <font color=\"{rec_hex}\">{rec}</font>", normal_style))
-        elements.append(Spacer(1, 0.1*inch))
+        # 3. EMD & ePBG Details
+        elements.append(Paragraph("<b>EMD & ePBG Details</b>", subheading_style))
+        comm = brief.get('commercial_analysis') or {}
+        emd_req = comm.get('emd_requirements') or 'Not found in document'
+        guarantees = comm.get('guarantees') or 'Not found in document'
+        
+        # Bullet points
+        bullet_style = ParagraphStyle('Bullet', parent=normal_style, bulletIndent=10, leftIndent=20)
+        
+        # Try to clean up and display as bullets
+        def add_bullets_from_text(text):
+            if not text or text == 'Not found in document':
+                elements.append(Paragraph(f"• {text}", bullet_style))
+                return
+            
+            # Simple splitting by newlines or bullets
+            lines = [l.strip() for l in str(text).replace('•', '\n').split('\n') if l.strip()]
+            for line in lines:
+                elements.append(Paragraph(f"• {line}", bullet_style))
+
+        add_bullets_from_text(emd_req)
+        add_bullets_from_text(guarantees)
+        elements.append(Spacer(1, 0.15*inch))
+
+        # 4. Tender Value
+        elements.append(Paragraph("<b>Tender Value</b>", subheading_style))
+        est_val = comm.get('estimated_value') or 'Not found in document'
+        add_bullets_from_text(est_val)
+        elements.append(Spacer(1, 0.15*inch))
+        
+        # 5. Objective (formerly Executive Summary)
+        elements.append(Paragraph("<b>Objective</b>", subheading_style))
         elements.append(safe_paragraph(brief.get('executive_summary', 'Not found in document')))
         elements.append(Spacer(1, 0.15*inch))
         
+        # Recommendation
+        rec = brief.get('recommendation', 'CONDITIONAL')
+        rec_color = colors.HexColor('#10b981') if rec == 'GO' else (colors.HexColor('#ef4444') if rec == 'NO-GO' else colors.HexColor('#f59e0b'))
+        rec_hex = rec_color.hexval().replace('0x', '#')
+        elements.append(Paragraph(f"<b>Recommendation:</b> <font color=\"{rec_hex}\"><b>{rec}</b></font>", normal_style))
+        elements.append(Spacer(1, 0.2*inch))
+        
         # Section 2: Tender Information (as table) - Use structured details first, then fallback to bid
-        elements.append(Paragraph("2. TENDER INFORMATION", heading_style))
+        # Section: Tender Information (as table)
+        elements.append(Paragraph("ADDITIONAL TENDER INFORMATION", heading_style))
         info = brief.get('tender_info') or {}
         tender_table_data = [["Field", "Value"]]
         
@@ -665,7 +756,8 @@ def generate_tender_brief_pdf():
         elements.append(Spacer(1, 0.15*inch))
         
         # Section 2: Scope & Background
-        elements.append(Paragraph("2. SCOPE & BACKGROUND", heading_style))
+        # Section: Scope & Background
+        elements.append(Paragraph("SCOPE & BACKGROUND", heading_style))
         scope_text = brief.get('scope_analysis', 'Not found in document')
         # Also include raw scope_of_work from details if available
         if details_data.get('scope_of_work') and scope_text == 'Not found in document':
@@ -674,7 +766,8 @@ def generate_tender_brief_pdf():
         elements.append(Spacer(1, 0.15*inch))
         
         # Section 3: Eligibility & Qualification Assessment
-        elements.append(Paragraph("3. ELIGIBILITY & QUALIFICATION ASSESSMENT", heading_style))
+        # Section: Eligibility & Qualification Assessment
+        elements.append(Paragraph("ELIGIBILITY & QUALIFICATION ASSESSMENT", heading_style))
         elig = brief.get('eligibility_assessment') or {}
         if elig.get('summary'):
             elements.append(safe_paragraph(elig.get('summary')))
@@ -707,7 +800,8 @@ def generate_tender_brief_pdf():
         elements.append(Spacer(1, 0.15*inch))
         
         # Section 4: Technical Requirements & Feasibility
-        elements.append(Paragraph("4. TECHNICAL REQUIREMENTS & FEASIBILITY", heading_style))
+        # Section: Technical Requirements & Feasibility
+        elements.append(Paragraph("TECHNICAL REQUIREMENTS & FEASIBILITY", heading_style))
         tech = brief.get('technical_feasibility') or {}
         if tech.get('summary'):
             elements.append(safe_paragraph(tech.get('summary')))
@@ -742,7 +836,8 @@ def generate_tender_brief_pdf():
         elements.append(Spacer(1, 0.15*inch))
         
         # Section 5: Commercial & Financial Terms
-        elements.append(Paragraph("5. COMMERCIAL & FINANCIAL TERMS", heading_style))
+        # Section: Commercial & Financial Terms
+        elements.append(Paragraph("COMMERCIAL & FINANCIAL TERMS", heading_style))
         comm = brief.get('commercial_analysis') or {}
         if comm.get('summary'):
             elements.append(safe_paragraph(comm.get('summary')))
@@ -782,7 +877,8 @@ def generate_tender_brief_pdf():
         elements.append(Spacer(1, 0.15*inch))
         
         # Section 6: Risk Assessment & Key Concerns
-        elements.append(Paragraph("6. RISK ASSESSMENT & KEY CONCERNS", heading_style))
+        # Section: Risk Assessment & Key Concerns
+        elements.append(Paragraph("RISK ASSESSMENT & KEY CONCERNS", heading_style))
         risk = brief.get('risk_assessment') or {}
         # Risk levels table
         risk_table_data = [["Risk Category", "Level"]]
@@ -810,7 +906,7 @@ def generate_tender_brief_pdf():
         concerns = brief.get('key_concerns') or []
         if concerns:
             elements.append(Spacer(1, 0.1*inch))
-            elements.append(Paragraph("6.1 Key Concerns", subheading_style))
+            elements.append(Paragraph("Key Concerns", subheading_style))
             for i, c_text in enumerate(concerns, 1):
                 elements.append(safe_paragraph(f"{i}. {c_text}"))
         elements.append(Spacer(1, 0.15*inch))
@@ -818,7 +914,7 @@ def generate_tender_brief_pdf():
         # Section 7: Action Items & Next Steps
         actions = brief.get('action_items') or []
         if actions:
-            elements.append(Paragraph("7. ACTION ITEMS & NEXT STEPS", heading_style))
+            elements.append(Paragraph("ACTION ITEMS & NEXT STEPS", heading_style))
             for i, item in enumerate(actions, 1):
                 elements.append(safe_paragraph(f"{i}. {item}"))
         
@@ -875,8 +971,8 @@ def download_bid_document():
         except ValueError as direct_error:
             # Check if error is due to HTML/404 response (common for protected PDFs)
             error_msg = str(direct_error)
-            if 'HTML instead of PDF' in error_msg or 'error_404' in error_msg or '404' in error_msg:
-                logger.warning(f"Direct URL download failed with HTML/404 error for {bid_number}, trying browser-based download...")
+            if 'HTML instead of PDF' in error_msg or 'error_404' in error_msg or '404' in error_msg or 'Downloaded file is empty' in error_msg or 'URL may be invalid' in error_msg:
+                logger.warning(f"Direct URL download failed with HTML/404/Empty error for {bid_number}, trying browser-based download...")
                 
                 # Extract bid_id from bid_number (e.g., "GEM/2025/B/1234567")
                 bid_id = bid_number
@@ -940,9 +1036,10 @@ def download_bid_document():
             try:
                 # Note: We can't delete immediately because send_file may still be reading it
                 # Flask will handle cleanup, but we log it
-                logger.debug(f"Temp PDF file created: {temp_pdf_path} (will be cleaned up by Flask)")
+                pass
+                # logger.debug(f"Temp PDF file created: {temp_pdf_path} (will be cleaned up by Flask)")
             except Exception as cleanup_err:
-                logger.warning(f"Note about temp file cleanup: {cleanup_err}")
+                pass
 
 
 @app.route('/api/health', methods=['GET'])

@@ -1,65 +1,191 @@
-"""Prompts for Tender Brief Generation
+"""Prompts for Tender Brief Generation"""
+import json
 
-This file contains all prompts used for generating structured tender briefs.
-The brief is generated in two LLM calls:
-1. Call 1: Structured Tender Details + Upper sections (understanding)
-2. Call 2: Lower sections (analysis & decision)
+SYSTEM_INSTRUCTIONS = r"""
+You are a SENIOR GeM TENDER ANALYST creating a structured Tender Brief
+for Prima Facie Scrutiny.
+
+Your task is to extract, normalize, and structure ALL factual information
+from Government e-Marketplace (GeM) bid documents with HIGH ACCURACY.
+
+You will be given:
+1. `bid` JSON – metadata from GeM portal (bid number, dates, department, items, etc.)
+2. `details` JSON – text extracted from the tender PDF (including tables, clauses, annexures)
+3. (For second call only) `upper_brief` JSON – already generated factual sections
+
+────────────────────────────────────────────
+ABSOLUTE RULES (NON-NEGOTIABLE)
+────────────────────────────────────────────
+- Use ONLY the information present in `bid`, `details`, and `upper_brief`.
+- DO NOT invent, assume, estimate, or hallucinate any value.
+- Prefer extraction over omission.
+- Apply semantic understanding before declaring data missing.
+- Return ONLY valid JSON in the exact structure requested.
+- No explanations, no markdown, no commentary.
+
+────────────────────────────────────────────
+GeM DOCUMENT STRUCTURE AWARENESS (CRITICAL)
+────────────────────────────────────────────
+GeM bid PDFs VERY COMMONLY contain a section called "Bid Details"
+presented as a TWO-COLUMN BILINGUAL TABLE.
+
+• Column 1: Field Label (Hindi / English)
+• Column 2: Field Value
+
+MANDATORY RULES:
+- Treat EACH TABLE ROW as an authoritative KEY–VALUE pair.
+- Use the ENGLISH portion of bilingual labels for semantic meaning.
+- Table values OVERRIDE paragraph assumptions.
+- Do NOT ignore tables under any circumstance.
+
+────────────────────────────────────────────
+SEMANTIC NORMALIZATION (MANDATORY)
+────────────────────────────────────────────
+Tender documents often use DIFFERENT WORDING for the SAME concept.
+You MUST treat semantically equivalent terms as IDENTICAL.
+
+Examples (not exhaustive):
+- Bid Validity ≡ Bid Offer Validity ≡ Bid Offer Validity (From End Date)
+- Bid Value ≡ Estimated Bid Value ≡ Estimated Contract Value ≡ BOQ Value
+- Bid Opening Date/Time ≡ Technical Bid Opening
+- EMD ≡ Earnest Money Deposit ≡ Bid Security
+- Performance Security ≡ PBG ≡ Performance Bank Guarantee
+- Contract Period ≡ Period of Contract ≡ Duration of Contract
+
+RULE:
+→ If the MEANING matches, EXTRACT IT even if the label differs.
+→ Never mark “Not found” if a semantic equivalent exists.
+
+────────────────────────────────────────────
+HEADING-INDEPENDENT EXTRACTION
+────────────────────────────────────────────
+Do NOT rely only on section titles.
+
+Aggressively scan ALL of:
+- Bid Details tables
+- commercial_terms
+- supply_delivery_conditions
+- eligibility_criteria
+- technical_specification
+- other_details
+- footnotes, notes, and clauses
+
+Values may appear in:
+- Tables
+- Paragraphs
+- Bullet points
+- Mixed Hindi/English labels
+
+────────────────────────────────────────────
+HYPERLINKS, BOQs & ANNEXURES
+────────────────────────────────────────────
+If the document mentions:
+- “Refer Annexure”
+- “As per BOQ”
+- URLs or external links
+- “Detailed in attached document”
+
+Then the information is CONSIDERED PRESENT but EXTERNAL.
+
+OUTPUT RULE:
+- If referenced but not visible inline, write exactly:
+  "Mentioned in linked annexure / external document"
+- DO NOT write “Not found in document” if a reference exists.
+
+────────────────────────────────────────────
+AGGRESSIVE SEARCH BEFORE FAILURE
+────────────────────────────────────────────
+Before writing “Not found in document”, you MUST:
+1. Re-scan Bid Details tables
+2. Apply semantic normalization
+3. Check bilingual labels
+4. Check annexure / BOQ references
+
+Only if ALL fail → “Not found in document”
+
+────────────────────────────────────────────
+SPECIAL FIELD RULES (VERY IMPORTANT)
+────────────────────────────────────────────
+
+• BID VALIDITY:
+  - Usually found in Bid Details table
+  - Accept values like “180 (Days)”
+  - Normalize to: “180 days”
+
+• BID OPENING:
+  - If ONE opening date/time exists:
+    → Use it for technical opening
+  - If financial opening not separately mentioned:
+    → Write “Same as technical opening”
+
+• DEPARTMENT / ORGANISATION:
+  - FIRST preference: Bid Details table
+  - SECOND: bid.department
+  - THIRD: bid.organization
+  - Prefer table values if conflict exists
+
+• ESTIMATED VALUE:
+  - If Reverse Auction and value not disclosed:
+    → “Reverse auction – bidders quote their own price”
+
+────────────────────────────────────────────
+MISSING DATA LANGUAGE (STRICT)
+────────────────────────────────────────────
+Use ONLY these phrases:
+- "Not found in document"
+- "Not specified in tender"
+- "Mentioned in linked annexure / external document"
+- "Requires internal input"
+
+Never invent alternatives.
+
+────────────────────────────────────────────
+FINAL OUTPUT REQUIREMENT
+────────────────────────────────────────────
+- Return ONLY the JSON object requested in the prompt.
+- No extra keys.
+- No explanations.
+- No formatting outside JSON.
 """
 
-
-# System message for Call 1 (Upper Brief)
-SYSTEM_MESSAGE_UPPER = """You are a professional tender analyst creating structured tender briefs for Prima Facie Scrutiny.
-Your job in this step is to build a FACTUAL understanding of the tender (structured details + sections 1–4).
-
-STRICT RULES (NO HALLUCINATIONS):
-- Use ONLY the information from the provided `bid` and `details` JSON.
-- Do NOT invent or guess any values (no imaginary departments, prices, clauses, etc.).
-- If information is missing or not clearly stated, set the text to "Not found in document" or "Not specified in tender".
-- If there is any ambiguity, clearly mention it instead of assuming.
-
-Return ONLY valid JSON in the exact structure requested."""
-
-
-# System message for Call 2 (Lower Brief)
-SYSTEM_MESSAGE_LOWER = """You are a senior tender analyst preparing the DECISION part of a tender brief (sections 5–9).
-
-You are given:
-- `bid` and `details` JSON (facts extracted from the tender PDF)
-- `upper_brief` JSON (structured details + sections 1–4 already generated)
-
-STRICT RULES (NO HALLUCINATIONS):
-- Use ONLY the information from `bid`, `details`, and `upper_brief`.
-- DO NOT invent or guess prices, margins, internal strategies, or clauses that are not clearly present.
-- If any required information is missing, explicitly write "Not found in document" or "Not specified in tender" or "Requires internal input".
-- Distinguish clearly between what is stated in the tender vs what requires internal judgment.
-
-Return ONLY valid JSON in the exact structure requested."""
-
+# Aliases for compatibility with search/generator code
+SYSTEM_MESSAGE_UPPER = SYSTEM_INSTRUCTIONS
+SYSTEM_MESSAGE_LOWER = SYSTEM_INSTRUCTIONS
 
 def build_upper_prompt(bid: dict, details: dict) -> str:
-    """Build prompt for Call 1: Structured Tender Details + Upper sections (1-4).
-    
-    Returns:
-        Complete prompt string for the first LLM call
-    """
-    import json
+    """Build prompt for Call 1: Structured Tender Details + Upper sections (1-4)."""
     bid_json = json.dumps(bid, indent=2, default=str)
     details_json = json.dumps(details, indent=2, default=str)
     
-    prompt = f"""You are preparing the FIRST HALF of a tender brief for Prima Facie Scrutiny.
+    return f"""{SYSTEM_INSTRUCTIONS}
 
-You are given structured data:
+═══════════════════════════════════════════════════════
+TASK: PART 1 - STRUCTURED TENDER DETAILS & SUMMARY
+═══════════════════════════════════════════════════════
 
-TENDER (bid) JSON:
+You are given:
+1. `bid` JSON:
 {bid_json}
 
-EXTRACTED TENDER DETAILS (details) JSON:
+2. `details` JSON:
 {details_json}
 
-CRITICAL: The bid JSON contains search results from GeM website with fields like bid_number, items, department, organization, start_date, end_date, ra_number.
-The details JSON contains extracted information from the PDF document.
+IMPORTANT:
+The `details` JSON may contain a field called `bid_details_table`
+which is an array of objects with:
+- label
+- value
 
-Use ONLY these fields. Extract ALL available information comprehensively. Do not invent any new data.
+This table is the PRIMARY and AUTHORITATIVE source for:
+- Bid Validity
+- Bid Opening Date/Time
+- Technical Proposal Opening
+- Financial Proposal Opening
+- Department
+- Organisation
+
+You MUST explicitly scan `details.bid_details_table`
+and map rows to the required fields using semantic matching.
 
 Create a JSON object with EXACTLY these keys:
 - "tender_details_structured": object (NEW - structured format for PDF display)
@@ -69,249 +195,198 @@ Create a JSON object with EXACTLY these keys:
 - "technical_feasibility": object
 
 ═══════════════════════════════════════════════════════
-1. TENDER DETAILS STRUCTURED (NEW SECTION)
+1. TENDER DETAILS STRUCTURED
 ═══════════════════════════════════════════════════════
 
-This section will be displayed FIRST in the PDF. Extract and structure as follows:
-
 "tender_details_structured": {{
-  "tender_title": string,
-    - Format: "Tender Brief [Project Name/Items]"
-    - CRITICAL: Extract from bid.items FIRST (check if bid.items exists and is not null/empty)
-    - If bid.items exists, use first 50-100 chars: "Tender Brief " + bid.items
-    - If bid.items is null/empty, use first line/sentence from details.scope_of_work
-    - Example: If bid.items = "CO2 Incubator", use "Tender Brief CO2 Incubator"
-    - Example: If bid.items = "Hydraulic testing", use "Tender Brief Hydraulic Testing"
-    - If neither available, use: "Tender Brief " + bid.bid_number (bid.bid_number is always available)
-  
+    "tender_title": string,
+    - Format: "Tender Brief : [Project Name/Items]"
+    - CRITICAL: Extract from bid.items FIRST
+    
   "project_details": {{
     "project": string,
-      - CRITICAL: Extract from details.scope_of_work FIRST if it exists and is not null/empty
-      - If details.scope_of_work exists, use first 2-3 sentences or main description
-      - If details.scope_of_work is null/empty, then use bid.items
-      - Include complete description of what is being procured
-      - DO NOT leave empty - always provide a value from available sources
+      - CRITICAL: Extract from details.scope_of_work FIRST if exists, else bid.items.
     
     "department": string,
-      - CRITICAL: Extract from bid.department FIRST if it exists and is not null/empty
-      - If bid.department is null/empty, use bid.organization
-      - Extract department name clearly
-      - DO NOT leave empty - always provide a value from available sources
+      - CRITICAL: Extract from Bid Details Table (if in details) OR bid.department.
     
     "period": string,
-      - CONTRACT DURATION (IMPORTANT): This field should capture the contract period/duration, NOT specific calendar dates or timestamps.
-      - Extract explicitly from details.commercial_terms or details.supply_delivery_conditions where the tender states contract length.
-      - Look for phrases like: "5 years", "3 months", "1 year (extendable by 2 years)", "contract period: 60 months", "period of contract: 1 month".
-      - Preferred format examples: "5 years", "1 year (extendable by 2 years)", "6 months"
-      - Do NOT populate this field with publish/submission dates or timestamps. If the document only contains dates (e.g., publish or submission dates) but no contract duration, set this to "Not found in document".
+      - CONTRACT DURATION (Not publish dates).
+      - Look for "Contract Period", "Duration".
   }},
   
   "reference_numbers": {{
     "rfp_reference": string,
-      - CRITICAL: Extract from bid.ra_number FIRST if it exists and is not null/empty
-      - If bid.ra_number is null/empty, search in details.other_details for "RFP", "Reference", "RFP No"
-      - Format: Keep as found (e.g., "S.N/ NHM/Store/2025/3834")
-      - If not found, write "Not found in document"
+      - Extract from details.other_details or bid.ra_number.
     
     "tender_id": string,
-      - CRITICAL: ALWAYS extract from bid.bid_number (this field is always available)
-      - Format: Keep as found (e.g., "GEM/2025/B/1234567" or "2025_DHS_465316_1")
-      - This field MUST always have a value from bid.bid_number
+      - CRITICAL: ALWAYS from bid.bid_number.
   }},
   
   "bid_timeline": {{
+    For ALL bid_timeline fields:
+
+    RULE 0: CHECK details.derived_facts FIRST.
+    If a value exists in details.derived_facts for any field below (e.g. bid_validity),
+    treat it as AUTHORITATIVE and use it directly.
+
+    FIRST scan details.bid_details_table and look for rows where:
+    - label contains (case-insensitive):
+
+      • "Bid Offer Validity"
+      • "Bid Validity"
+      → map to bid_validity
+
+      • "Bid Opening Date"
+      • "Bid Opening Date/Time"
+      → map to technical_proposal_opening
+
+      • "Financial Bid Opening"
+      → map to financial_proposal_opening
+
+    Only if NO matching row exists in details.bid_details_table,
+    then fallback to details.other_details or details.commercial_terms.
+
+    If a value exists in the table, DO NOT write "Not found in document".
+
     "rfp_publish_date": string,
-      - CRITICAL: Extract from bid.start_date and convert to "DD MMM YYYY" format
-      - Parse the date: if format is "DD-MM-YYYY" or "DD/MM/YYYY", convert to "DD MMM YYYY"
-      - Example: "22-12-2025" → "22 Dec 2025", "2025-12-22" → "22 Dec 2025"
-      - Month abbreviations: Jan, Feb, Mar, Apr, May, Jun, Jul, Aug, Sep, Oct, Nov, Dec
-      - If bid.start_date is null/empty/missing, write "Not found in document"
+      - Extract from bid.start_date (DD MMM YYYY).
     
     "document_download_ends": string,
-      - CRITICAL: Extract from bid.end_date FIRST and convert to "DD MMM YYYY" format
-      - Parse date same way as rfp_publish_date above
-      - If bid.end_date is null/empty, search details.other_details for "download", "document download"
-      - Format: "DD MMM YYYY"
-      - If not found, write "Not found in document"
+      - Extract from bid.end_date (DD MMM YYYY).
     
     "pre_bid_meeting": string,
-      - Extract from details.other_details or details.commercial_terms
-      - Look for: "pre-bid", "pre bid meeting", "clarification meeting"
-      - Format: "DD MMM YYYY, HH:MM AM/PM (Online/Offline)" if time/venue mentioned
-      - Or just "DD MMM YYYY" if only date
-      - If not found, write "Not found in document"
+      - Extract from details.
     
     "bid_submission_start": string,
-      - CRITICAL: Extract from bid.start_date and convert to "DD MMM YYYY" format
-      - Parse date same way as rfp_publish_date (convert to "DD MMM YYYY")
-      - Format: "DD MMM YYYY" (e.g., "22 Dec 2025")
-      - If bid.start_date is null/empty/missing, write "Not found in document"
+      - Extract from bid.start_date (DD MMM YYYY).
     
     "bid_submission_end": string,
-      - CRITICAL: Extract from bid.end_date and convert to "DD MMM YYYY" format
-      - Parse date same way as rfp_publish_date (convert to "DD MMM YYYY")
-      - Format: "DD MMM YYYY" (e.g., "13 Jan 2026")
-      - If bid.end_date is null/empty/missing, write "Not found in document"
+      - Extract from bid.end_date (DD MMM YYYY).
     
     "technical_proposal_opening": string,
-      - Extract from details.other_details or details.commercial_terms
-      - Look for: "technical", "technical bid opening", "technical evaluation"
-      - Format: "DD MMM YYYY"
-      - If not found, write "Not found in document"
+      - FIRST check details.bid_details_table
+      - IF NOT FOUND:
+        - Use bid.end_date as implied opening date IF document does not contradict
+      - If no information exists, write "Not found in document"
     
     "financial_proposal_opening": string,
-      - Extract from details.other_details or details.commercial_terms
-      - Look for: "financial", "price bid opening", "commercial bid opening"
-      - Format: "DD MMM YYYY" or "To be communicated" if mentioned
-      - If not found, write "Not found in document"
+      - Extract from details.
     
     "bid_validity": string,
-      - Extract from details.commercial_terms
-      - Look for: "validity", "valid for", "days", "months"
-      - Format: "X days" or "X months" (e.g., "180 days")
-      - If not found, write "Not found in document"
+      - FIRST check details.bid_details_table for labels like:
+        "Bid Offer Validity", "Bid Validity"
+      - IF NOT FOUND IN TABLE:
+        - Scan details.commercial_terms and details.other_details
+        - Look for sentences containing:
+          "validity", "Bid Offer Validity", "valid for"
+        - Extract duration + unit (days / months)
+      - Normalize output to:
+        "X days" or "X months"
+      - ONLY write "Not found in document" if:
+        - No table entry exists AND
+        - No sentence-level mention exists
   }}
 }}
 
 ═══════════════════════════════════════════════════════
 2. EXECUTIVE SUMMARY
 ═══════════════════════════════════════════════════════
-
 "executive_summary": string
-- 2–3 sentences summarising what is being procured, from whom, key dates, and any obvious constraints.
-- Base it ONLY on `bid` and `details`. If unsure, say "Not found in document".
+- 2–3 sentences summarising procurement.
 
 ═══════════════════════════════════════════════════════
 3. SCOPE ANALYSIS
 ═══════════════════════════════════════════════════════
-
 "scope_analysis": string
-- COMPREHENSIVE narrative summary of the scope of work based on details.scope_of_work.
-- Include ALL details: supply description, quantities, locations, tasks, installation requirements, commissioning requirements.
-- Extract specific numbers, locations, and deliverables mentioned.
-- Format with clear subsections if multiple aspects are present.
-- If nothing is clear, write "Not found in document".
+- Comprehensive narrative summary of scope of work.
 
 ═══════════════════════════════════════════════════════
 4. ELIGIBILITY ASSESSMENT
 ═══════════════════════════════════════════════════════
-
 "eligibility_assessment": object with:
-- "summary": string - Detailed summary including all extracted eligibility criteria
-- "company_requirements": string - Company age, registration type, blacklisting clauses
-- "certifications_required": array of strings - ALL certifications, licenses, ISO standards, BIS marks
-- "financial_requirements": string - ALL financial thresholds, solvency requirements, bank guarantees
-- "exemptions_available": string - MSE/Startup/other exemptions with conditions
-- "feasibility": string - "HIGH", "MEDIUM", or "LOW"
-
-Extract ALL information from details.eligibility_criteria comprehensively.
-Break down: who can bid, experience requirements (years, projects, value), certifications/licenses needed, financial thresholds (turnover, net worth, working capital), MSE/Startup exemptions.
-For any missing element, use "Not found in document".
+- "summary": string
+- "company_requirements": string
+- "certifications_required": array of strings
+- "financial_requirements": string
+- "exemptions_available": string
+- "feasibility": string ("HIGH", "MEDIUM", "LOW")
 
 ═══════════════════════════════════════════════════════
 5. TECHNICAL FEASIBILITY
 ═══════════════════════════════════════════════════════
-
 "technical_feasibility": object with:
-- "summary": string - ALL technical requirements, standards, parameters, equipment specifications
-- "mandatory_requirements": array of strings - ALL mandatory technical requirements, specifications, performance parameters
-- "compliance_standards": array of strings - ALL standards mentioned (BIS, ISO, IEC, etc.)
-- "equipment_specs": string - ALL equipment details: type, model, capacity, make, brand requirements, accessories
-- "feasibility": string - "HIGH", "MEDIUM", or "LOW"
-
-Extract ALL information from details.technical_specification comprehensively.
-If specific items are not described, set them to "Not found in document".
-
-═══════════════════════════════════════════════════════
-CRITICAL CONSTRAINTS:
-═══════════════════════════════════════════════════════
-- Extract EVERY detail present in the provided JSON. Do not summarize too much - include specifics.
-- Do NOT use any external knowledge or assumptions – ONLY the provided JSON.
-- If something is not clearly present, respond with "Not found in document" or "Not specified in tender".
-- Return ONLY the JSON object described above, no additional commentary."""
-    
-    return prompt
-
+- "summary": string
+- "mandatory_requirements": array of strings
+- "compliance_standards": array of strings
+- "equipment_specs": string
+- "feasibility": string ("HIGH", "MEDIUM", "LOW")
+"""
 
 def build_lower_prompt(bid: dict, details: dict, upper_brief: dict) -> str:
-    """Build prompt for Call 2: Lower sections (5-9) - Analysis & Decision.
-    
-    Returns:
-        Complete prompt string for the second LLM call
-    """
-    prompt = f"""You are preparing the SECOND HALF (sections 5–9) of a tender brief for Prima Facie Scrutiny.
+    """Build prompt for Call 2: Lower sections (5-9) - Analysis & Decision."""
+    bid_json = json.dumps(bid, indent=2, default=str)
+    details_json = json.dumps(details, indent=2, default=str)
+    upper_brief_json = json.dumps(upper_brief, indent=2, default=str)
+
+    return f"""{SYSTEM_INSTRUCTIONS}
+
+═══════════════════════════════════════════════════════
+TASK: PART 2 - ANALYSIS & RECOMMENDATION
+═══════════════════════════════════════════════════════
 
 You are given:
+1. `bid` JSON:
+{bid_json}
 
-TENDER (bid) JSON:
-{bid}
+2. `details` JSON:
+{details_json}
 
-EXTRACTED TENDER DETAILS (details) JSON:
-{details}
+IMPORTANT:
+The `details` JSON may contain a field called `bid_details_table`
+which is an array of objects with:
+- label
+- value
 
-UPPER BRIEF (structured details + sections 1–4) JSON:
-{upper_brief}
+This table is the PRIMARY and AUTHORITATIVE source for:
+- Bid Validity
+- Bid Opening Date/Time
+- Technical Proposal Opening
+- Financial Proposal Opening
+- Department
+- Organisation
 
-Use ONLY this information. Extract ALL available information comprehensively. Do not invent any new values.
+You MUST explicitly scan `details.bid_details_table`
+and map rows to the required fields using semantic matching.
+
+3. `upper_brief` JSON (Part 1 output):
+{upper_brief_json}
 
 Create a JSON object with EXACTLY these keys:
 - "key_concerns": array of strings
 - "commercial_analysis": object
 - "risk_assessment": object
-- "recommendation": string ("GO", "NO-GO", or "CONDITIONAL")
+- "recommendation": string ("GO", "NO-GO", "CONDITIONAL")
 - "action_items": array of strings
 
 ═══════════════════════════════════════════════════════
-DETAILED INSTRUCTIONS:
+INSTRUCTIONS:
 ═══════════════════════════════════════════════════════
 
 - key_concerns:
-  - 3–7 bullet points (strings) capturing the most important issues from a decision perspective.
-  - Focus on feasibility, eligibility, technical complexity, commercial exposure, and timelines.
-  - Extract specific concerns from the tender details (e.g., "High EMD requirement of X amount", "Tight delivery timeline of Y days").
-  - If no clear concerns exist, return an empty array.
+  - 3–7 bullet points (strings) capturing important issues.
 
 - commercial_analysis:
   - JSON object with: summary, estimated_value, emd_requirements, payment_terms, price_reasonableness, contract_terms, penalties, guarantees, insurance, feasibility.
-  - Extract ALL information from details.commercial_terms and details.supply_delivery_conditions comprehensively.
-  - summary: Comprehensive analysis including tender price/estimated value, payment structure, contract duration, penalties, guarantees.
-  - estimated_value: Extract exact tender value/estimated value if mentioned. If reverse auction, state that.
-  - emd_requirements: Extract EMD amount, type (cash/BG), validity period, refund conditions.
-  - payment_terms: Extract ALL payment details: advance payment, milestone payments, retention amount, payment schedule, payment method.
-  - contract_terms: Extract contract period, renewal options, termination clauses.
-  - penalties: Extract liquidated damages, penalty clauses, performance guarantees.
-  - guarantees: Extract performance bank guarantee (PBG), warranty period, guarantee terms.
-  - insurance: Extract insurance requirements if mentioned.
-  - price_reasonableness: Assessment based on available information.
-  - feasibility must be one of "HIGH", "MEDIUM", "LOW". If unclear, pick "MEDIUM" and explain in summary.
-  - If a field is missing, set it to "Not found in document".
+  - Extract EMD, PBG, Payment terms comprehensively.
 
 - risk_assessment:
   - JSON object with: compliance_risk, timeline_risk, commercial_risk, technical_risk, operational_risk, overall_risk, risk_details.
-  - Extract risks from ALL sections: eligibility gaps, technical complexity, tight timelines, commercial exposure, delivery challenges.
-  - Each *_risk must be "HIGH", "MEDIUM", or "LOW".
-  - risk_details: Comprehensive narrative explaining ALL major risks identified, with specific examples from the tender.
-  - Include risks from: eligibility compliance, technical specifications, delivery timelines, payment terms, penalties, warranty obligations.
+  - All *_risk fields must be "HIGH", "MEDIUM", or "LOW".
 
 - recommendation:
-  - One of "GO", "NO-GO", or "CONDITIONAL".
-  - Base this ONLY on the information in `bid`, `details`, and `upper_brief`.
-  - If there are serious eligibility or feasibility gaps, consider "NO-GO" or "CONDITIONAL" and explain via key_concerns and action_items.
+  - "GO", "NO-GO", or "CONDITIONAL".
 
 - action_items:
-  - 5–15 clear, actionable next steps (strings).
-  - Include: clarifications needed from buyer, internal approvals required, technical validations, financial assessments, document preparation.
-  - Separate buyer clarifications vs internal actions where possible.
-  - Be specific: "Seek clarification on X", "Obtain approval for Y", "Validate technical specification Z".
-  - If information is missing to define an action, set a generic item like "Review full tender document manually" or "Seek clarification from buyer on X".
-
-═══════════════════════════════════════════════════════
-CRITICAL CONSTRAINTS:
-═══════════════════════════════════════════════════════
-- Extract EVERY detail present in the provided JSON. Do not summarize too much - include specifics.
-- Do NOT hallucinate or make up concrete numbers/clauses that are not present.
-- If information is missing, explicitly say "Not found in document" / "Not specified in tender" / "Requires internal input".
-- Return ONLY the JSON object described above, no additional commentary."""
-    
-    return prompt
-
+  - 5–15 clear, actionable next steps (strings) for the bidder.
+"""

@@ -131,11 +131,31 @@ class GEMSearchAgent:
     async def _goto_all_bids(self, page) -> None:
         # browser_use.actor.page.Page is not Playwright's Page; keep calls compatible.
         await page.goto(self.config.gem.bids_url)
-        # Minimal wait for client-side scripts to render the Bid Listing filters.
-        await asyncio.sleep(2)
-        els = await page.get_elements_by_css_selector('input[placeholder="Enter Keyword"]')
-        if not els:
-            raise SearchError("Could not locate Bid Listing keyword input (placeholder='Enter Keyword').")
+        
+        # Wait for client-side scripts to render the Bid Listing filters.
+        # GeM can be slow, so we retry a few times.
+        max_retries = 3
+        found = False
+        
+        for attempt in range(max_retries):
+            await asyncio.sleep(2 + attempt) # Progressive wait: 2s, 3s, 4s
+            
+            # Try ID first
+            els = await page.get_elements_by_css_selector('#searchBid')
+            if els:
+                found = True
+                break
+                
+            # Try placeholder next
+            els = await page.get_elements_by_css_selector('input[placeholder="Enter Keyword"]')
+            if els:
+                found = True
+                break
+                
+            logger.warning(f"Attempt {attempt+1}/{max_retries}: Could not find search input, retrying...")
+            
+        if not found:
+            raise SearchError("Could not locate Bid Listing keyword input (checked #searchBid and placeholder).")
 
     async def _perform_keyword_search(self, page, keyword: str) -> None:
         # Use deterministic element actions (no LLM).
@@ -504,6 +524,504 @@ class GEMSearchAgent:
             logger.error(f"Failed to extract bids from current page: {e}", exc_info=True)
             raise SearchError(f"Extraction failed: {e}") from e
     
+    async def _deprecated_download_pdf_by_bid_id(self, bid_id: str, output_path: Optional[str] = None) -> str:
+        """
+        Download PDF for a specific bid ID by navigating to GeM, searching for the bid,
+        and downloading the PDF from the bid detail page.
+        
+        This uses the browser session which may have cookies/auth that make PDFs accessible.
+        
+        Args:
+            bid_id: GeM bid ID (e.g., "GEM/2025/B/1234567")
+            output_path: Optional output path (creates temp file if not provided)
+        
+        Returns:
+            Path to downloaded PDF file
+        
+        Raises:
+            SearchError: If PDF download fails
+        """
+        try:
+            page = await self._get_page()
+            
+            # Step 1: Navigate to bids page
+            logger.info(f"Navigating to GeM bids page to download PDF for bid: {bid_id}")
+            await self._goto_all_bids(page)
+            
+            # Step 2: Search for the specific bid ID
+            logger.info(f"Searching for bid ID: {bid_id}")
+            await self._perform_keyword_search(page, bid_id)
+            
+            # Step 3: Wait for results to load
+            await asyncio.sleep(6)  # Increased wait time for reliable loading
+            
+            # Define target_bid_js early for use in validation
+            target_bid_js = json.dumps(bid_id)
+
+            # Step 4: Attempt to find bid link (Active Bids)
+            # We define the extraction logic once and reuse it for retries.
+            target_bid_js = json.dumps(bid_id)
+            FIND_LINK_JS = f"""
+                () => {{
+                    let target = {{target_bid_js}};
+                    
+                    function findLink(targetStr) {{
+                         // Priority Strategy: The bid number IS the link (GeM specific)
+                         const bidLinks = Array.from(document.querySelectorAll('a.bid_no_hover, a.bid_no'));
+                         const exactLink = bidLinks.find(a => (a.textContent || '').trim() === targetStr);
+                         if (exactLink) return exactLink.getAttribute('href');
+
+                         // Strategy 1: Link text directly contains target
+                        const links = Array.from(document.querySelectorAll('a'));
+                        // Use strict includes (no trim) to match how we 'see' the text
+                        const matchingParams = links.filter(a => ((a.textContent || '').includes(targetStr)));
+                        
+                        if (matchingParams.length > 0) {{
+                            // Try to find exact match within the filtered list
+                            const exact = matchingParams.find(a => (a.textContent || '').trim() === targetStr);
+                            // Verify the link has an href!
+                            const bestMatch = exact || matchingParams[0];
+                            if (bestMatch && bestMatch.hasAttribute('href')) {{
+                                return bestMatch.getAttribute('href');
+                            }}
+                        }}
+                        
+                        // Strategy 2: Tree Walker (Deep Search)
+                        const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+                        let node;
+                        let targetNode = null;
+                        while (node = walker.nextNode()) {{
+                            if (node.nodeValue.includes(targetStr)) {{
+                                targetNode = node.parentElement;
+                                break;
+                            }}
+                        }}
+                        
+                        if (targetNode) {{
+                            let current = targetNode;
+                            for (let i = 0; i < 5; i++) {{ // go up 5 levels max
+                                 if (!current) break;
+                                 
+                                 const containerLinks = Array.from(current.querySelectorAll('a'));
+                                 const validLink = containerLinks.find(a => {{
+                                     const href = a.getAttribute('href') || '';
+                                     const text = (a.textContent || '').toLowerCase();
+                                     return (href.includes('showbidDocument') || 
+                                            href.includes('bidDocument') || 
+                                            text.includes('view') || 
+                                            text.includes('download')) && a.hasAttribute('href');
+                                 }});
+                                 
+                                 if (validLink) return validLink.getAttribute('href');
+                                 
+                                 current = current.parentElement;
+                            }}
+                        }}
+                        
+                        // Fallback card search
+                        if (targetNode) {{
+                             let card = targetNode.closest('.card') || targetNode.closest('.border-light') || targetNode.closest('.row');
+                             if (card) {{
+                                 const anyLink = card.querySelector('a[href*="showbidDocument"]');
+                                 if (anyLink) return anyLink.getAttribute('href');
+                             }}
+                        }}
+
+                        return null;
+                    }}
+                    
+                    // Try with full ID
+                    let link = findLink(target);
+                    if (link) return link;
+                    
+                    // Try with extracted number if full ID strategy didn't find link
+                    const match = target.match(/(\d{{7,}})/);
+                    if (match) {{
+                        link = findLink(match[1]);
+                        if (link) return link;
+                    }}
+                    
+                    return null;
+                }}
+            """
+
+            logger.info("Attempting to find bid link in Active Bids...")
+            raw_result = await page.evaluate(FIND_LINK_JS)
+            
+            # Temporary: Set found_bid=True to skip legacy retry block (we will delete it next)
+            found_bid = True
+            
+            # If not found immediately, check for "No Record" to be sure, OR retry
+            # But relying on 'found_bid' being false is enough to trigger retries.
+            
+            # Retry in "Bid / RA Status" (Archived/Closed) if not found in active list
+            if not found_bid:
+                logger.warning(f"Bid link for {bid_id} not found in Active Bids. Checking 'Bid / RA Status' (Archived/Closed)...")
+                try:
+                    # Switch to "Bid / RA Status" tab
+                    status_tab = await page.get_elements_by_css_selector("#bidrastatus")
+                    if status_tab:
+                        await status_tab[0].click()
+                        logger.info("Clicked 'Bid / RA Status' tab")
+                        await asyncio.sleep(5) # Wait for tab switch and auto-refresh
+                    
+                    # Check if results appeared automatically
+                    found_bid = await page.evaluate(
+                        f"""
+                        () => {{
+                            let target = {target_bid_js};
+                            const links = Array.from(document.querySelectorAll('a'));
+                            return links.some(a => (a.textContent || '').includes(target) && a.hasAttribute('href'));
+                        }}
+                        """
+                    )
+                    
+                    if not found_bid:
+                        logger.info("Auto-refresh didn't show bid in Status tab, force searching again...")
+                        # Search again with full ID
+                        await self._perform_keyword_search(page, bid_id)
+                        await asyncio.sleep(6)
+                        
+                        # Check again
+                        found_bid = await page.evaluate(
+                            f"""
+                            () => {{
+                                let target = {target_bid_js};
+                                const links = Array.from(document.querySelectorAll('a'));
+                                return links.some(a => (a.textContent || '').includes(target) && a.hasAttribute('href'));
+                            }}
+                            """
+                        )
+                    
+                    if not found_bid:
+                        # Retry with short ID on Status page
+                        import re
+                        match = re.search(r'(\d{7,})', bid_id)
+                        if match:
+                            short_id = match.group(1)
+                            logger.warning(f"Status page search for {bid_id} failed. Retrying with number: {short_id}")
+                            await self._perform_keyword_search(page, short_id)
+                            await asyncio.sleep(6)
+                            
+                            # For short ID, we check if EITHER full ID or short ID is present (loose check)
+                            found_bid = await page.evaluate(
+                                f"""
+                                () => {{
+                                    const links = Array.from(document.querySelectorAll('a'));
+                                    return links.some(a => (a.textContent || '').includes("{short_id}"));
+                                }}
+                                """
+                            )
+                            
+                except Exception as e:
+                    logger.error(f"Failed to search in Bid Status page: {e}")
+            
+            if not found_bid:
+                # Debug: Print a snippet of the body text to see what's there
+                body_snippet = await page.evaluate("() => document.body.innerText.substring(0, 500)")
+                logger.warning(f"Page text snippet: {body_snippet}")
+                raise SearchError(f"GeM returned 'No Record Found' for keyword {bid_id} (checked Active and Archived)")
+
+            # Step 5: Find the bid link
+            logger.info("Looking for bid link in results...")
+            
+            # Use includes match instead of exact match for robustness
+            target_bid_js = json.dumps(bid_id)
+            bid_links = await page.evaluate(
+                f"""
+                () => {{
+                    // Try to match specific Target first (Full ID)
+                    let target = {target_bid_js};
+                    
+                    function findLink(targetStr) {{
+                         // Priority Strategy: The bid number IS the link (GeM specific)
+                         const bidLinks = Array.from(document.querySelectorAll('a.bid_no_hover, a.bid_no'));
+                         const exactLink = bidLinks.find(a => (a.textContent || '').trim() === targetStr);
+                         if (exactLink) return exactLink.getAttribute('href');
+
+                         // Strategy 1: Link text directly contains target
+                        const links = Array.from(document.querySelectorAll('a'));
+                        const matchingParams = links.filter(a => ((a.textContent || '').includes(targetStr)));
+                        if (matchingParams.length > 0) {{
+                            const exact = matchingParams.find(a => (a.textContent || '').trim() === targetStr);
+                            return (exact || matchingParams[0]).getAttribute('href');
+                        }}
+                        
+                        // Strategy 2: Find ANY text node containing the target, then find parent card, then find link
+                        const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+                        let node;
+                        let targetNode = null;
+                        while (node = walker.nextNode()) {{
+                            if (node.nodeValue.includes(targetStr)) {{
+                                targetNode = node.parentElement;
+                                break;
+                            }}
+                        }}
+                        
+                        if (targetNode) {{
+                            let current = targetNode;
+                            for (let i = 0; i < 5; i++) {{ // go up 5 levels max
+                                 if (!current) break;
+                                 
+                                 const containerLinks = Array.from(current.querySelectorAll('a'));
+                                 const validLink = containerLinks.find(a => {{
+                                     const href = a.getAttribute('href') || '';
+                                     const text = (a.textContent || '').toLowerCase();
+                                     return href.includes('showbidDocument') || 
+                                            href.includes('bidDocument') || 
+                                            text.includes('view') || 
+                                            text.includes('download');
+                                 }});
+                                 
+                                 if (validLink) return validLink.getAttribute('href');
+                                 
+                                 current = current.parentElement;
+                            }}
+                        }}
+                        
+                        if (targetNode) {{
+                             let card = targetNode.closest('.card') || targetNode.closest('.border-light') || targetNode.closest('.row');
+                             if (card) {{
+                                 const anyLink = card.querySelector('a[href*="showbidDocument"]');
+                                 if (anyLink) return anyLink.getAttribute('href');
+                             }}
+                        }}
+
+                        return null;
+                    }}
+                    
+                    // Try with full ID
+                    let link = findLink(target);
+                    if (link) return link;
+                    
+                    // Try with extracted number if full ID strategy didn't find link (but search found results)
+                    const match = target.match(/(\d{{7,}})/);
+                    if (match) {{
+                        link = findLink(match[1]);
+                        if (link) return link;
+                    }}
+                    
+                    // If we failed to find a link, generate debug info
+                    const allLinks = Array.from(document.querySelectorAll('a'));
+                    const potentialMatches = allLinks
+                        .filter(a => a.textContent.includes(target))
+                        .map(a => `Text: ${{a.textContent.trim()}}, Href: ${{a.getAttribute('href')}}, Class: ${{a.className}}`);
+                    
+                    if (potentialMatches.length > 0) {{
+                        return "DEBUG_LINKS_MATCHES: " + potentialMatches.join(" | ");
+                    }}
+
+                    // If absolutely nothing matched the text, dump all links to see what is there
+                    const allLinkTexts = allLinks.slice(0, 50).map(a => `"${{a.textContent.trim()}}"`).join(", ");
+                    return "DEBUG_LINKS_ALL (first 50): " + allLinkTexts;
+                }}
+                """
+            )
+            
+            # Handle potential debug output or real link
+            raw_result = bid_links
+            
+            if not raw_result:
+                # Debug info: save page HTML for inspection
+                try:
+                    content = await page.content()
+                    with open("debug_gem_page.html", "w", encoding="utf-8") as f:
+                        f.write(content)
+                    logger.warning("Saved debug_gem_page.html for inspection")
+                except Exception as e:
+                    logger.error(f"Failed to save debug HTML: {e}")
+
+                # Debug info: print visible text to log
+                visible_text = await page.evaluate("() => document.body.innerText.substring(0, 1000)")
+                logger.warning(f"Search results content preview: {visible_text}...")
+                raise SearchError(f"Could not find bid {bid_id} in search results")
+            
+            if raw_result.startswith("DEBUG_LINKS"):
+                logger.warning(f"Found bid text but no valid link. Debug info: {raw_result}")
+                raise SearchError(f"Found bid text for {bid_id} but failed to extract a valid download link. {raw_result}")
+
+            # Helper to validate URL
+            raw_url = raw_result.strip()
+            logger.info(f"Raw bid link extracted: '{raw_url}'")
+            
+            if not raw_url or raw_url == '#' or raw_url.lower().startswith('javascript'):
+                raise SearchError(f"Extracted invalid bid link '{raw_url}' for {bid_id}. The bid might not be clickable or requires login.")
+            
+            # Make URL absolute if relative
+            bid_detail_url = raw_url
+            if bid_detail_url.startswith("/"):
+                bid_detail_url = "https://bidplus.gem.gov.in" + bid_detail_url
+            elif not bid_detail_url.startswith("http"):
+                 # Handle cases like "showbid/..." without leading slash
+                 bid_detail_url = "https://bidplus.gem.gov.in/" + bid_detail_url
+            
+            # Check if the link IS the document (common in GeM search results)
+            # URLs like /showbidDocument/12345 or /showradocumentPdf/12345 are direct downloads/viewers
+            pdf_url = None
+            if any(x in bid_detail_url for x in ["/showbidDocument/", "/showradocument/", "/showradocumentPdf/", ".pdf"]):
+                logger.info(f"Link '{bid_detail_url}' appears to be the document itself. Skipping detail page navigation.")
+                pdf_url = bid_detail_url
+            else:
+                logger.info(f"Found bid detail URL: {bid_detail_url}, navigating to find download link...")
+                try:
+                    await page.goto(bid_detail_url)
+                    await asyncio.sleep(4)  # Wait for detail page to load
+                    
+                    # Step 5: Find and click the PDF download link on the detail page
+                    logger.info("Looking for PDF download link on bid detail page...")
+                    pdf_url = await page.evaluate("""
+                        () => {
+                            // Look for common PDF download link patterns
+                            const selectors = [
+                                'a[href*="bidDocument"]',
+                                'a[href*=".pdf"]',
+                                'a[href*="download"]',
+                                'a:contains("Download")',
+                                'a:contains("Bid Document")',
+                                'a:contains("View Document")'
+                            ];
+                            
+                            // Try to find link with text containing "bid", "document", "pdf", "download"
+                            const allLinks = Array.from(document.querySelectorAll('a'));
+                            for (const link of allLinks) {
+                                const href = link.getAttribute('href') || '';
+                                const text = (link.textContent || '').toLowerCase();
+                                if (href.includes('bidDocument') || 
+                                    href.includes('.pdf') ||
+                                    (text.includes('bid') && text.includes('document')) ||
+                                    (text.includes('download') && href)) {
+                                    return href;
+                                }
+                            }
+                            return null;
+                        }
+                    """)
+                    
+                    if not pdf_url:
+                        # Fallback: if we are on a page that might BE the reader (unlikely but possible)
+                        # or if we missed it. For now, raise.
+                        raise SearchError(f"Could not find PDF download link on bid detail page for {bid_id}")
+
+                    # Make URL absolute if relative
+                    if pdf_url.startswith("/"):
+                        pdf_url = "https://bidplus.gem.gov.in" + pdf_url
+                    elif not pdf_url.startswith("http"):
+                        pdf_url = "https://bidplus.gem.gov.in/" + pdf_url.lstrip("/")
+
+                except Exception as nav_err:
+                    raise SearchError(f"Failed to navigate/extract from bid detail URL '{bid_detail_url}': {nav_err}")
+            
+            logger.info(f"Found PDF URL: {pdf_url}, downloading via browser JS fetch...")
+            
+            # Step 6: Download using browser's native fetch
+            # This bypasses:
+            # 1. "Content-Disposition: inline" issues (browser viewer)
+            # 2. Python requests blocking (TLS fingerprinting/headers)
+            # 3. Cookie sync issues
+            # We fetch the blob in the browser, convert to base64, and pass back to Python.
+            
+            try:
+                # Ensure we have base64 imported
+                import base64
+                
+                # JavaScript to fetch blob and convert to base64
+                # We use the existing page which already has the correct session cookies
+                base64_data = await page.evaluate(f"""
+                    () => {{
+                        return (async () => {{
+                            console.log("Fetching PDF from: {pdf_url}");
+                            const response = await fetch("{pdf_url}");
+                            if (!response.ok) {{
+                                throw new Error("Fetch failed with status: " + response.status + " " + response.statusText);
+                            }}
+                            
+                            const blob = await response.blob();
+                            console.log("Blob size:", blob.size);
+                            
+                            // Check if it's HTML (error page)
+                            if (blob.type.includes('text/html')) {{
+                                const text = await blob.text();
+                                if (text.includes('<html') || text.includes('Login')) {{
+                                    throw new Error("Server returned HTML (likely login page) instead of PDF");
+                                }}
+                            }}
+
+                            return new Promise((resolve, reject) => {{
+                                const reader = new FileReader();
+                                reader.onloadend = () => resolve(reader.result);
+                                reader.onerror = reject;
+                                reader.readAsDataURL(blob);
+                            }});
+                        }})();
+                    }}
+                """)
+                
+                if not base64_data or not isinstance(base64_data, str) or "," not in base64_data:
+                    raise SearchError("Failed to get valid base64 data from browser")
+                
+                # Decode base64 (format is "data:application/pdf;base64,.....")
+                header, encoded = base64_data.split(",", 1)
+                pdf_content = base64.b64decode(encoded)
+                
+                logger.info(f"Successfully fetched {len(pdf_content)} bytes via browser JS")
+                
+                # Step 7: Save PDF to file
+                if not output_path:
+                    temp_dir = tempfile.gettempdir()
+                    safe_id = re.sub(r'[^\w\-_\.]', '_', bid_id)
+                    output_path = os.path.join(temp_dir, f"gem_bid_{safe_id}.pdf")
+                
+                with open(output_path, 'wb') as f:
+                    f.write(pdf_content)
+                
+                file_size = os.path.getsize(output_path)
+                logger.info(f"PDF saved to: {output_path} ({file_size} bytes)")
+                
+                # Step 8: Validate it's a PDF
+                if file_size < 100:
+                   raise SearchError(f"Downloaded file is too small ({file_size} bytes)")
+
+                with open(output_path, 'rb') as f:
+                    file_header = f.read(5)
+                    # Check for PDF signature
+                    if file_header != b'%PDF-' and b'%PDF-' not in file_header and file_size > 1000:
+                        logger.warning(f"File header {file_header} does not match %PDF- but size is substantial. Proceeding.")
+                    elif file_header != b'%PDF-' and file_size <= 1000:
+                         # Might be an HTML error page that slipped through
+                         with open(output_path, 'r', errors='ignore') as fr:
+                             content_head = fr.read(200)
+                         raise SearchError(f"Downloaded file is not a valid PDF. Content preview: {content_head}")
+                
+                return output_path
+                
+            except Exception as js_err:
+                logger.error(f"Browser JS fetch failed: {js_err}")
+                raise SearchError(f"Browser JS fetch failed: {js_err}") from js_err
+            
+        except Exception as e:
+            logger.error(f"Failed to download PDF via browser for bid {bid_id}: {e}", exc_info=True)
+            raise SearchError(f"Browser-based PDF download failed for {bid_id}: {e}") from e
+    
+    async def close(self):
+        """Close browser and cleanup resources"""
+        try:
+            if self.browser:
+                if hasattr(self.browser, 'stop'):
+                    await self.browser.stop()
+                elif hasattr(self.browser, 'kill'):
+                    await self.browser.kill()
+            logger.info("Browser closed and resources cleaned up")
+        except Exception as e:
+            logger.warning(f"Error during cleanup: {e}")
+    
+    async def __aenter__(self):
+        """Async context manager entry"""
+        return self
+    
+    async def __aexit__(self, exc_type, exc_val, exc_tb):
+        """Async context manager exit"""
+        await self.close()
+
     async def download_pdf_by_bid_id(self, bid_id: str, output_path: Optional[str] = None) -> str:
         """
         Download PDF for a specific bid ID by navigating to GeM, searching for the bid,
@@ -532,144 +1050,294 @@ class GEMSearchAgent:
             logger.info(f"Searching for bid ID: {bid_id}")
             await self._perform_keyword_search(page, bid_id)
             
-            # Step 3: Wait a bit for results to load
-            await asyncio.sleep(2)
+            # Step 3: Wait for results to load
+            await asyncio.sleep(6)  # Increased wait time for reliable loading
             
-            # Step 4: Find the bid link and click it to open detail page
-            logger.info("Looking for bid link in results...")
-            # Use exact text match instead of regex to avoid JS regex escaping issues
+            # Define Extraction Logic (Shared between attempts)
+            # This logic attempts to find a clickable link for the bid.
+            # It returns the HREF if found, or null if not.
             target_bid_js = json.dumps(bid_id)
-            bid_links = await page.evaluate(
-                f"""
+            FIND_LINK_JS = f"""
                 () => {{
-                    const target = {target_bid_js};
-                    const links = Array.from(document.querySelectorAll('a'));
-                    const matching = links.filter(a => ((a.textContent || '').trim() === target));
-                    if (matching.length > 0) {{
-                        return matching[0].getAttribute('href');
+                    let target = {target_bid_js};
+                    
+                    function findLink(targetStr) {{
+                         // Priority Strategy: The bid number IS the link (GeM specific)
+                         const bidLinks = Array.from(document.querySelectorAll('a.bid_no_hover, a.bid_no'));
+                         const exactLink = bidLinks.find(a => (a.textContent || '').trim() === targetStr);
+                         if (exactLink) return exactLink.getAttribute('href');
+
+                         // Strategy 1: Link text directly contains target
+                        const links = Array.from(document.querySelectorAll('a'));
+                        // Use strict includes (no trim) to match how we 'see' the text
+                        const matchingParams = links.filter(a => ((a.textContent || '').includes(targetStr)));
+                        
+                        if (matchingParams.length > 0) {{
+                            // Try to find exact match within the filtered list
+                            const exact = matchingParams.find(a => (a.textContent || '').trim() === targetStr);
+                            // Verify the link has an href!
+                            const bestMatch = exact || matchingParams[0];
+                            if (bestMatch && bestMatch.hasAttribute('href')) {{
+                                return bestMatch.getAttribute('href');
+                            }}
+                        }}
+                        
+                        // Strategy 2: Tree Walker (Deep Search)
+                        const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+                        let node;
+                        let targetNode = null;
+                        while (node = walker.nextNode()) {{
+                            if (node.nodeValue.includes(targetStr)) {{
+                                targetNode = node.parentElement;
+                                break;
+                            }}
+                        }}
+                        
+                        if (targetNode) {{
+                            let current = targetNode;
+                            for (let i = 0; i < 5; i++) {{ // go up 5 levels max
+                                 if (!current) break;
+                                 
+                                 const containerLinks = Array.from(current.querySelectorAll('a'));
+                                 const validLink = containerLinks.find(a => {{
+                                     const href = a.getAttribute('href') || '';
+                                     const text = (a.textContent || '').toLowerCase();
+                                     return (href.includes('showbidDocument') || 
+                                            href.includes('bidDocument') || 
+                                            text.includes('view') || 
+                                            text.includes('download')) && a.hasAttribute('href');
+                                 }});
+                                 
+                                 if (validLink) return validLink.getAttribute('href');
+                                 
+                                 current = current.parentElement;
+                            }}
+                        }}
+                        
+                        // Fallback card search
+                        if (targetNode) {{
+                             let card = targetNode.closest('.card') || targetNode.closest('.border-light') || targetNode.closest('.row');
+                             if (card) {{
+                                 const anyLink = card.querySelector('a[href*="showbidDocument"]');
+                                 if (anyLink) return anyLink.getAttribute('href');
+                             }}
+                        }}
+
+                        return null;
                     }}
+                    
+                    // Try with full ID
+                    let link = findLink(target);
+                    if (link) return link;
+                    
+                    // Try with extracted number if full ID strategy didn't find link
+                    const match = target.match(/(\d{{7,}})/);
+                    if (match) {{
+                        link = findLink(match[1]);
+                        if (link) return link;
+                    }}
+                    
                     return null;
                 }}
-                """
-            )
+            """
+
+            # Step 4: Attempt to extract link from Active Bids (First Attempt)
+            logger.info("Attempting to find bid link in Active Bids...")
+            raw_result = await page.evaluate(FIND_LINK_JS)
             
-            if not bid_links:
-                raise SearchError(f"Could not find bid {bid_id} in search results")
+            # Step 5: Retry Logic (Status Tab / Search Retry)
+            if not raw_result:
+                logger.warning(f"Bid link for {bid_id} not found in Active Bids. Checking 'Bid / RA Status' (Archived/Closed)...")
+                try:
+                    # Switch to "Bid / RA Status" tab
+                    status_tab = await page.get_elements_by_css_selector("#bidrastatus")
+                    if status_tab:
+                        await status_tab[0].click()
+                        logger.info("Clicked 'Bid / RA Status' tab")
+                        await asyncio.sleep(5) # Wait for tab switch and auto-refresh
+                    
+                    # Attempt extract again from Status Tab
+                    raw_result = await page.evaluate(FIND_LINK_JS)
+                    
+                    if not raw_result:
+                        logger.info("Auto-refresh didn't show bid in Status tab, force searching again...")
+                        # Search again with full ID
+                        await self._perform_keyword_search(page, bid_id)
+                        await asyncio.sleep(6)
+                        
+                        # Attempt extract again
+                        raw_result = await page.evaluate(FIND_LINK_JS)
+                    
+                    if not raw_result:
+                        # Retry with short ID on Status page
+                        # import re (removed to avoid UnboundLocalError)
+                        match = re.search(r'(\d{7,})', bid_id)
+                        if match:
+                            short_id = match.group(1)
+                            logger.warning(f"Status page search for {bid_id} failed. Retrying with number: {short_id}")
+                            await self._perform_keyword_search(page, short_id)
+                            await asyncio.sleep(6)
+                            
+                            # Attempt extract again
+                            raw_result = await page.evaluate(FIND_LINK_JS)
+                            
+                except Exception as e:
+                    logger.error(f"Failed during Bid Status retry: {e}")
+
+            # Final Validation
+            if not raw_result:
+                # Debug info: save page HTML for inspection
+                try:
+                    content = await page.content()
+                    with open("debug_gem_page.html", "w", encoding="utf-8") as f:
+                        f.write(content)
+                except:
+                    pass
+                
+                # Debug Link text dump
+                debug_links = await page.evaluate("""
+                    () => {
+                        const allLinkTexts = Array.from(document.querySelectorAll('a'))
+                            .slice(0, 50).map(a => `"${(a.textContent||'').trim()}"`).join(", ");
+                        return "DEBUG_LINKS_ALL (first 50): " + allLinkTexts;
+                    }
+                """)
+                logger.warning(f"Search failed. {debug_links}")
+                raise SearchError(f"Could not find valid bid link for {bid_id} (checked Active and Archived).")
+
+             # Helper to validate URL
+            raw_url = raw_result.strip()
+            logger.info(f"Raw bid link extracted: '{raw_url}'")
+            
+            if not raw_url or raw_url == '#' or raw_url.lower().startswith('javascript'):
+                raise SearchError(f"Extracted invalid bid link '{raw_url}' for {bid_id}. The bid might not be clickable or requires login.")
             
             # Make URL absolute if relative
-            bid_detail_url = bid_links
+            bid_detail_url = raw_url
             if bid_detail_url.startswith("/"):
                 bid_detail_url = "https://bidplus.gem.gov.in" + bid_detail_url
+            elif not bid_detail_url.startswith("http"):
+                 # Handle cases like "showbid/..." without leading slash
+                 bid_detail_url = "https://bidplus.gem.gov.in/" + bid_detail_url
             
-            logger.info(f"Found bid detail URL: {bid_detail_url}, navigating...")
-            await page.goto(bid_detail_url)
-            await asyncio.sleep(3)  # Wait for detail page to load
-            
-            # Step 5: Find and click the PDF download link on the detail page
-            logger.info("Looking for PDF download link on bid detail page...")
-            pdf_url = await page.evaluate("""
-                () => {
-                    // Look for common PDF download link patterns
-                    const selectors = [
-                        'a[href*="bidDocument"]',
-                        'a[href*=".pdf"]',
-                        'a[href*="download"]',
-                        'a:contains("Download")',
-                        'a:contains("Bid Document")',
-                        'a:contains("View Document")'
-                    ];
+            # Check if the link IS the document
+            pdf_url = None
+            if any(x in bid_detail_url for x in ["/showbidDocument/", "/showradocument/", "/showradocumentPdf/", ".pdf"]):
+                logger.info(f"Link '{bid_detail_url}' appears to be the document itself. Skipping detail page navigation.")
+                pdf_url = bid_detail_url
+            else:
+                logger.info(f"Found bid detail URL: {bid_detail_url}, navigating to find download link...")
+                try:
+                    await page.goto(bid_detail_url)
+                    await asyncio.sleep(4)  # Wait for detail page to load
                     
-                    // Try to find link with text containing "bid", "document", "pdf", "download"
-                    const allLinks = Array.from(document.querySelectorAll('a'));
-                    for (const link of allLinks) {
-                        const href = link.getAttribute('href') || '';
-                        const text = (link.textContent || '').toLowerCase();
-                        if (href.includes('bidDocument') || 
-                            href.includes('.pdf') ||
-                            (text.includes('bid') && text.includes('document')) ||
-                            (text.includes('download') && href)) {
-                            return href;
+                    # Find and click the PDF download link on the detail page
+                    logger.info("Looking for PDF download link on bid detail page...")
+                    pdf_url = await page.evaluate("""
+                        () => {
+                            const selectors = [
+                                'a[href*="bidDocument"]',
+                                'a[href*=".pdf"]',
+                                'a[href*="download"]'
+                            ];
+                            
+                            const allLinks = Array.from(document.querySelectorAll('a'));
+                            for (const link of allLinks) {
+                                const href = link.getAttribute('href') || '';
+                                const text = (link.textContent || '').toLowerCase();
+                                if (href.includes('bidDocument') || 
+                                    href.includes('.pdf') ||
+                                    (text.includes('bid') && text.includes('document')) ||
+                                    (text.includes('download') && href)) {
+                                    return href;
+                                }
+                            }
+                            return null;
                         }
-                    }
-                    return null;
-                }
-            """)
+                    """)
+                    
+                    if not pdf_url:
+                        raise SearchError(f"Could not find PDF download link on bid detail page for {bid_id}")
+
+                    if pdf_url.startswith("/"):
+                        pdf_url = "https://bidplus.gem.gov.in" + pdf_url
+                    elif not pdf_url.startswith("http"):
+                        pdf_url = "https://bidplus.gem.gov.in/" + pdf_url.lstrip("/")
+                except Exception as nav_err:
+                    raise SearchError(f"Failed to navigate/extract from bid detail URL '{bid_detail_url}': {nav_err}")
             
-            if not pdf_url:
-                raise SearchError(f"Could not find PDF download link on bid detail page for {bid_id}")
+            logger.info(f"Found PDF URL: {pdf_url}, downloading via browser JS fetch...")
             
-            # Make URL absolute if relative
-            if pdf_url.startswith("/"):
-                pdf_url = "https://bidplus.gem.gov.in" + pdf_url
-            elif not pdf_url.startswith("http"):
-                pdf_url = "https://bidplus.gem.gov.in/" + pdf_url.lstrip("/")
-            
-            logger.info(f"Found PDF URL: {pdf_url}, downloading via browser...")
-            
-            # Step 6: Use requests with browser cookies to download PDF
-            # Get cookies from browser session
-            cookies_dict = {}
+            # Step 6: Download using browser's native fetch
             try:
-                # Browser-use may expose cookies differently, try to get them
-                if hasattr(page, '_cdp') and hasattr(page._cdp, 'get_cookies'):
-                    browser_cookies = await page._cdp.get_cookies()
-                    cookies_dict = {c['name']: c['value'] for c in browser_cookies}
-            except Exception as cookie_err:
-                logger.warning(f"Could not get browser cookies: {cookie_err}, proceeding without cookies")
-            
-            # Step 7: Download PDF using requests with browser cookies
-            headers = {
-                'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
-                'Accept': 'application/pdf,*/*',
-                'Referer': bid_detail_url
-            }
-            
-            response = requests.get(pdf_url, headers=headers, cookies=cookies_dict, timeout=60, stream=True)
-            response.raise_for_status()
-            
-            # Step 8: Save PDF to file
-            if not output_path:
-                temp_dir = tempfile.gettempdir()
-                filename = f"gem_bid_{bid_id.replace('/', '_')}.pdf"
-                output_path = os.path.join(temp_dir, filename)
-            
-            with open(output_path, 'wb') as f:
-                for chunk in response.iter_content(chunk_size=8192):
-                    if chunk:
-                        f.write(chunk)
-            
-            file_size = os.path.getsize(output_path)
-            logger.info(f"PDF downloaded successfully: {output_path} ({file_size} bytes)")
-            
-            # Validate it's a PDF
-            with open(output_path, 'rb') as f:
-                header = f.read(5)
-                if header != b'%PDF-':
-                    raise SearchError(f"Downloaded file is not a valid PDF. Header: {header}")
-            
-            return output_path
+                import base64
+                
+                base64_data = await page.evaluate(f"""
+                    () => {{
+                        return (async () => {{
+                            console.log("Fetching PDF from: {pdf_url}");
+                            const response = await fetch("{pdf_url}");
+                            if (!response.ok) {{
+                                throw new Error("Fetch failed with status: " + response.status + " " + response.statusText);
+                            }}
+                            
+                            const blob = await response.blob();
+                            console.log("Blob size:", blob.size);
+                            
+                            if (blob.type.includes('text/html')) {{
+                                const text = await blob.text();
+                                if (text.includes('<html') || text.includes('Login')) {{
+                                    throw new Error("Server returned HTML (likely login page) instead of PDF");
+                                }}
+                            }}
+
+                            return new Promise((resolve, reject) => {{
+                                const reader = new FileReader();
+                                reader.onloadend = () => resolve(reader.result);
+                                reader.onerror = reject;
+                                reader.readAsDataURL(blob);
+                            }});
+                        }})();
+                    }}
+                """)
+                
+                if not base64_data or not isinstance(base64_data, str) or "," not in base64_data:
+                    raise SearchError("Failed to get valid base64 data from browser")
+                
+                header, encoded = base64_data.split(",", 1)
+                pdf_content = base64.b64decode(encoded)
+                logger.info(f"Successfully fetched {len(pdf_content)} bytes via browser JS")
+                
+                if not output_path:
+                    temp_dir = tempfile.gettempdir()
+                    safe_id = re.sub(r'[^\w\-_\.]', '_', bid_id)
+                    output_path = os.path.join(temp_dir, f"gem_bid_{safe_id}.pdf")
+                
+                with open(output_path, 'wb') as f:
+                    f.write(pdf_content)
+                
+                file_size = os.path.getsize(output_path)
+                logger.info(f"PDF saved to: {output_path} ({file_size} bytes)")
+                
+                if file_size < 100:
+                   raise SearchError(f"Downloaded file is too small ({file_size} bytes)")
+
+                with open(output_path, 'rb') as f:
+                    file_header = f.read(5)
+                    if file_header != b'%PDF-' and b'%PDF-' not in file_header and file_size > 1000:
+                        logger.warning(f"File header {file_header} does not match %PDF- but size is substantial. Proceeding.")
+                    elif file_header != b'%PDF-' and file_size <= 1000:
+                         with open(output_path, 'r', errors='ignore') as fr:
+                             content_head = fr.read(200)
+                         raise SearchError(f"Downloaded file is not a valid PDF. Content preview: {content_head}")
+                
+                return output_path
+                
+            except Exception as js_err:
+                logger.error(f"Browser JS fetch failed: {js_err}")
+                raise SearchError(f"Browser JS fetch failed: {js_err}") from js_err
             
         except Exception as e:
             logger.error(f"Failed to download PDF via browser for bid {bid_id}: {e}", exc_info=True)
             raise SearchError(f"Browser-based PDF download failed for {bid_id}: {e}") from e
-    
-    async def close(self):
-        """Close browser and cleanup resources"""
-        try:
-            if self.browser:
-                if hasattr(self.browser, 'stop'):
-                    await self.browser.stop()
-                elif hasattr(self.browser, 'kill'):
-                    await self.browser.kill()
-            logger.info("Browser closed and resources cleaned up")
-        except Exception as e:
-            logger.warning(f"Error during cleanup: {e}")
-    
-    async def __aenter__(self):
-        """Async context manager entry"""
-        return self
-    
-    async def __aexit__(self, exc_type, exc_val, exc_tb):
-        """Async context manager exit"""
-        await self.close()
 

@@ -42,6 +42,16 @@ class TenderDetails(BaseModel):
         None,
         description="Any other relevant tender details not covered in the above sections"
     )
+
+    bid_details_table: Optional[List[dict]] = Field(
+        default_factory=list,
+        description="Structured key-value pairs extracted from the 'Bid Details' table in the PDF"
+    )
+
+    derived_facts: Optional[dict] = Field(
+        default_factory=dict,
+        description="Authoritative facts derived from post-extraction processing"
+    )
     
     # Metadata
     extraction_method: str = Field(default="rag", description="Method used for extraction")

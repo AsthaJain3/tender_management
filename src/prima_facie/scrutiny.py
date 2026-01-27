@@ -325,7 +325,7 @@ FIELDS (7 core fields for Prima Facie Scrutiny):
 - technical_specification: Technical requirements, standards, parameters, equipment specifications (type, model, capacity, make)
 - eligibility_criteria: Who can bid, experience requirements, certifications, financial requirements, exemptions (MSE/Startup)
 - supply_delivery_conditions: Delivery location, timeline/schedule, quantity variations, inspection requirements, consignee details, logistics
-- commercial_terms: Tender price/estimated value, EMD, payment terms/schedule, contract terms, penalties, guarantees, insurance, any price format (RA, BOQ, etc.)
+- commercial_terms: Tender price/estimated value, Bid Offer Validity (or Bid Validity), EMD, payment terms/schedule, contract terms, penalties, guarantees, insurance, any price format (RA, BOQ, etc.)
 - warranty_cmc: Warranty period and terms (on-site/off-site, parts/labour), CMC/AMC requirements (duration, whether mandatory, scope, who provides spares, cost basis), and any other maintenance/service obligations
 - other_details: Any other relevant information not covered above
 

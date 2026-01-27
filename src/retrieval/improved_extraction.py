@@ -9,6 +9,7 @@ Features:
 """
 
 import json
+import re
 from typing import Dict, List, Optional
 from openai import OpenAI
 from src.pdf_ingestion.improved_storage import ImprovedStorage
@@ -79,6 +80,109 @@ class ImprovedExtraction:
         
         self.openai_client = OpenAI(api_key=self.openai_api_key)
     
+    def _extract_bid_details_table(self, markdown_text: str) -> List[Dict[str, str]]:
+        """
+        Extract key-value pairs from the 'Bid Details' table in a deterministic way.
+        Focuses on two-column tables with potentially bilingual labels.
+        """
+        if not markdown_text:
+            return []
+
+        extracted_rows = []
+        
+        # Keys commonly found in the Bid Details table (to identify the correct table)
+        known_keys = [
+            "Bid Number", "Bid Validity", "Bid Opening", "Offer Validity", 
+            "Department Name", "Organisation Name", "Ministry Name",
+            "Item Category", "Project Experience", "Turnover", "EMD"
+        ]
+        
+        # We process the text line by line to find markdown tables
+        lines = markdown_text.split('\n')
+        
+        # Group valid 2-column rows into "tables" (consecutive rows)
+        captured_tables = []
+        current_table = []
+        
+        for line in lines:
+            line = line.strip()
+            # Check for table row (must start and end with pipe, or similar markdown table structure)
+            if not line.startswith('|'):
+                if current_table:
+                    captured_tables.append(current_table)
+                    current_table = []
+                continue
+            
+            # Split by pipe
+            cells = [c.strip() for c in line.split('|')]
+            
+            # Standard markdown table row: | col1 | col2 | -> ['', 'col1', 'col2', ''] (length 4 minimum)
+            if len(cells) < 3: 
+                continue
+                
+            # Assume Col 1 = Label, Col 2 = Value. 
+            # Note: cells[0] is empty string if line starts with |
+            # cells[1] is first column content
+            # cells[2] is second column content
+            
+            # Adjust index if necessary based on split result
+            if cells[0] == '':
+                if len(cells) < 3: continue # minimal | c1 | c2 is 3 parts (allows missing trailing pipe)
+                raw_label = cells[1]
+                raw_value = cells[2]
+            else:
+                # Case: col1 | col2 
+                raw_label = cells[0]
+                raw_value = cells[1]
+
+            # Skip separator lines |---|---|
+            if '---' in raw_label:
+                continue
+            
+            # Skip empty labels
+            if not raw_label.replace('*','').strip():
+                continue
+
+            current_table.append((raw_label, raw_value))
+            
+        if current_table:
+            captured_tables.append(current_table)
+            
+        # Find the best table (most matches with known keys)
+        best_table = []
+        max_matches = 0
+        
+        for table in captured_tables:
+            matches = 0
+            temp_rows = []
+            for label, value in table:
+                # Clean label - extract English part if bilingual (e.g. "Hindi / English")
+                clean_label = label
+                if '/' in label:
+                    # Take the last part as it's usually the English one in GeM documents
+                    parts = label.split('/')
+                    clean_label = parts[-1].strip()
+                
+                # Remove markdown bold/italic
+                clean_label = clean_label.replace('**', '').replace('*', '').strip()
+                clean_value = value.replace('**', '').replace('*', '').strip()
+                
+                # Check if this looks like a known key
+                if any(k.lower() in clean_label.lower() for k in known_keys):
+                    matches += 1
+                
+                temp_rows.append({"label": clean_label, "value": clean_value})
+            
+            if matches > max_matches:
+                max_matches = matches
+                best_table = temp_rows
+
+        # Threshold: Table must have at least 1 known key to be considered the "Bid Details" table
+        if max_matches >= 1:
+            return best_table
+            
+        return []
+
     def extract_field_full_doc(
         self,
         full_markdown: str,
@@ -300,7 +404,15 @@ ANSWER:"""
         if not all_answers:
             extraction_method = "error"
         
+        # Custom Extraction: Bid Details Table (Deterministic)
+        if full_markdown:
+            bid_details_table = self._extract_bid_details_table(full_markdown)
+            if bid_details_table:
+                all_answers['bid_details_table'] = bid_details_table
+                logger.info(f"✓ Extracted {len(bid_details_table)} rows from Bid Details table")
+
         # Migrate old field names to new streamlined structure
+
         all_answers = self._migrate_old_fields(all_answers)
         
         # Build TenderDetails
@@ -376,6 +488,10 @@ ANSWER:"""
         # Other Details: Keep as is
         if answers.get('other_details'):
             migrated['other_details'] = answers['other_details']
+        
+        # Persist extracted table
+        if answers.get('bid_details_table'):
+            migrated['bid_details_table'] = answers['bid_details_table']
         
         return migrated
 
