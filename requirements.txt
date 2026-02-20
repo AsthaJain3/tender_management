@@ -1,0 +1,46 @@
+# Browser Automation
+browser-use>=0.7.0
+
+# LangChain Framework
+langchain>=0.1.0
+langchain-openai>=0.0.5
+langchain-anthropic>=0.1.0
+langchain-core>=0.1.0
+
+# Web Framework
+flask>=3.0.0
+
+# Environment Management
+python-dotenv>=1.0.0
+
+# Data Validation
+pydantic>=2.5.0
+
+# HTML Parsing
+beautifulsoup4>=4.12.0
+
+# Async Support
+aiohttp>=3.9.0
+
+# Logging
+structlog>=23.2.0
+
+# Type Checking (dev)
+mypy>=1.7.0
+
+# PDF Processing
+pypdf>=3.17.0
+pdf2image>=1.16.3
+pillow>=10.0.0  # Required by pdf2image
+
+# OpenAI (for embeddings and vision)
+openai>=1.12.0
+
+# Vector Database
+pinecone>=5.0.0
+
+# LangChain Text Splitters (for section chunking)
+langchain-text-splitters>=0.2.0
+
+# Document Processing
+python-docx>=1.1.0

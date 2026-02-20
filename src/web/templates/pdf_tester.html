@@ -1,0 +1,330 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>PDF Tender Analyzer</title>
+    <style>
+        * {
+            box-sizing: border-box;
+        }
+        body {
+            font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+            background: #0f172a;
+            color: #0f172a;
+            margin: 0;
+            padding: 20px;
+        }
+        .page {
+            max-width: 1100px;
+            margin: 0 auto;
+        }
+        .card {
+            background: #ffffff;
+            border-radius: 14px;
+            padding: 24px;
+            box-shadow: 0 18px 45px rgba(15, 23, 42, 0.45);
+        }
+        h1 {
+            margin: 0 0 8px;
+            font-size: 26px;
+        }
+        .subtitle {
+            margin-bottom: 24px;
+            color: #64748b;
+            font-size: 14px;
+        }
+        .form-row {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 16px;
+            margin-bottom: 20px;
+            align-items: flex-end;
+        }
+        .field {
+            flex: 1;
+            min-width: 200px;
+        }
+        label {
+            display: block;
+            font-size: 13px;
+            font-weight: 600;
+            color: #111827;
+            margin-bottom: 6px;
+        }
+        input[type="text"], input[type="file"] {
+            width: 100%;
+            padding: 10px 12px;
+            border-radius: 8px;
+            border: 1px solid #e2e8f0;
+            font-size: 14px;
+        }
+        input[type="file"] {
+            padding: 7px 10px;
+        }
+        .btn-primary {
+            padding: 11px 18px;
+            border-radius: 999px;
+            border: none;
+            background: linear-gradient(135deg, #4f46e5, #0ea5e9);
+            color: #ffffff;
+            font-weight: 600;
+            font-size: 14px;
+            cursor: pointer;
+            box-shadow: 0 10px 20px rgba(59, 130, 246, 0.4);
+        }
+        .btn-primary:hover {
+            filter: brightness(1.05);
+        }
+        .badge {
+            display: inline-block;
+            padding: 4px 10px;
+            border-radius: 999px;
+            font-size: 11px;
+            font-weight: 600;
+            text-transform: uppercase;
+            letter-spacing: 0.06em;
+        }
+        .badge-green {
+            background: #ecfdf3;
+            color: #15803d;
+        }
+        .badge-amber {
+            background: #fef3c7;
+            color: #92400e;
+        }
+        .badge-red {
+            background: #fee2e2;
+            color: #b91c1c;
+        }
+        .section-grid {
+            display: grid;
+            grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
+            gap: 20px;
+            margin-top: 24px;
+        }
+        .section-card {
+            border-radius: 12px;
+            border: 1px solid #e5e7eb;
+            padding: 18px;
+            background: #ffffff;
+            box-shadow: 0 1px 3px rgba(0, 0, 0, 0.1);
+            transition: box-shadow 0.2s;
+        }
+        .section-card:hover {
+            box-shadow: 0 4px 6px rgba(0, 0, 0, 0.1);
+        }
+        .section-title {
+            font-size: 15px;
+            font-weight: 700;
+            color: #111827;
+            margin-bottom: 12px;
+            padding-bottom: 8px;
+            border-bottom: 2px solid #e5e7eb;
+        }
+        .section-body {
+            font-size: 13px;
+            color: #374151;
+            line-height: 1.7;
+            white-space: pre-wrap;
+            word-wrap: break-word;
+        }
+        .section-body strong {
+            font-weight: 700;
+            color: #111827;
+        }
+        .section-body ul {
+            margin: 8px 0;
+            padding-left: 0;
+            list-style: none;
+        }
+        .section-body li,
+        .section-body .bullet-item {
+            margin: 6px 0;
+            padding-left: 20px;
+            position: relative;
+        }
+        .section-body li:before,
+        .section-body .bullet-item:before {
+            content: "•";
+            position: absolute;
+            left: 0;
+            color: #3b82f6;
+            font-weight: bold;
+            font-size: 16px;
+        }
+        .section-body h3,
+        .section-body h4 {
+            font-weight: 700;
+            color: #111827;
+            margin-top: 12px;
+            margin-bottom: 6px;
+            font-size: 14px;
+        }
+        .section-body h3:first-child,
+        .section-body h4:first-child {
+            margin-top: 0;
+        }
+        .section-empty {
+            color: #9ca3af;
+            font-style: italic;
+        }
+        .meta {
+            margin-top: 14px;
+            font-size: 12px;
+            color: #6b7280;
+        }
+        .error-box {
+            margin-top: 16px;
+            padding: 12px 14px;
+            border-radius: 8px;
+            border: 1px solid #fecaca;
+            background: #fef2f2;
+            color: #b91c1c;
+            font-size: 13px;
+        }
+        @media (max-width: 640px) {
+            .card { padding: 18px; }
+        }
+    </style>
+</head>
+<body>
+    <div class="page">
+        <div class="card">
+            <h1>PDF Tender Analyzer</h1>
+            <div class="subtitle">
+                Upload any tender PDF and run the full Phase A + B + LLM pipeline to see extracted fields.
+                This tool is separate from the main GeM search UI.
+            </div>
+
+            <form action="/analyze" method="post" enctype="multipart/form-data">
+                <div class="form-row">
+                    <div class="field">
+                        <label for="pdf">Tender PDF</label>
+                        <input type="file" id="pdf" name="pdf" accept="application/pdf">
+                    </div>
+                    <div class="field">
+                        <label for="tender_id">Tender ID (optional)</label>
+                        <input type="text" id="tender_id" name="tender_id" placeholder="GEM/2025/B/123456">
+                    </div>
+                    <div>
+                        <button type="submit" class="btn-primary">Analyze PDF</button>
+                    </div>
+                </div>
+            </form>
+
+            {% if error %}
+            <div class="error-box">
+                {{ error }}
+            </div>
+            {% endif %}
+
+            {% if result %}
+            <div style="margin-top: 20px;">
+                <span class="badge {% if result.extraction_method == 'rag' %}badge-green{% elif result.extraction_method == 'rag_raw' %}badge-amber{% else %}badge-red{% endif %}">
+                    {{ result.extraction_method | upper }}
+                </span>
+                <span class="meta">
+                    Tender ID: {{ result.tender_id }} |
+                    Sections found: {{ result.sections_found | join(', ') if result.sections_found else 'none' }}
+                </span>
+            </div>
+
+            <div class="section-grid">
+                {% set sections = [
+                    ('Scope of Work', result.scope_of_work),
+                    ('Technical Specification', result.technical_specification),
+                    ('Equipment Technical Specification', result.equipment_technical_specification),
+                    ('Eligibility Criteria', result.eligibility_criteria),
+                    ('Supply Condition', result.supply_condition),
+                    ('Tender Price', result.tender_price),
+                    ('Payment Terms', result.payment_terms),
+                    ('Commercial Terms', result.commercial_terms),
+                    ('Delivery Schedule', result.delivery_schedule),
+                    ('Warranty Period', result.warranty_period),
+                    ('Installation Requirements', result.installation_requirements),
+                    ('Other Details', result.other_details)
+                ] %}
+
+                {% for label, value in sections %}
+                <div class="section-card">
+                    <div class="section-title">{{ label }}</div>
+                    <div class="section-body">
+                        {% if value and value|trim and value|trim|lower != 'null' %}
+                            {{ value }}
+                        {% else %}
+                            <span class="section-empty">Not found in document</span>
+                        {% endif %}
+                    </div>
+                </div>
+                {% endfor %}
+            </div>
+            {% endif %}
+        </div>
+    </div>
+    <script>
+        // Format section content with proper bullet points and bold headings
+        document.addEventListener('DOMContentLoaded', function() {
+            const sectionBodies = document.querySelectorAll('.section-body');
+            
+            sectionBodies.forEach(function(body) {
+                // Skip if empty
+                if (body.querySelector('.section-empty')) {
+                    return;
+                }
+                
+                let rawContent = body.textContent || body.innerText || '';
+                
+                if (!rawContent || rawContent.trim() === '' || rawContent.toLowerCase() === 'null') {
+                    return;
+                }
+                
+                // Split by lines
+                let lines = rawContent.split('\n');
+                let formatted = [];
+                
+                for (let i = 0; i < lines.length; i++) {
+                    let line = lines[i].trim();
+                    
+                    if (!line) {
+                        formatted.push('<br>');
+                        continue;
+                    }
+                    
+                    // Convert bullet points (• or - or *) to styled bullet items
+                    if (/^[•\-\*]\s+/.test(line)) {
+                        line = line.replace(/^[•\-\*]\s+/, '');
+                        formatted.push('<div class="bullet-item">' + line + '</div>');
+                    }
+                    // Convert numbered lists to bold
+                    else if (/^\d+\.\s+/.test(line)) {
+                        formatted.push('<strong>' + line + '</strong>');
+                    }
+                    // Convert label: value pairs to bold labels
+                    else if (/^[^:•\n]+:\s+/.test(line) && !line.includes('http')) {
+                        let parts = line.split(':');
+                        if (parts.length === 2 && parts[0].length < 50) {
+                            formatted.push('<strong>' + parts[0] + ':</strong> ' + parts[1]);
+                        } else {
+                            formatted.push(line);
+                        }
+                    }
+                    // Convert **bold** markers
+                    else if (line.includes('**')) {
+                        line = line.replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>');
+                        formatted.push(line);
+                    }
+                    // Regular line
+                    else {
+                        formatted.push(line);
+                    }
+                }
+                
+                body.innerHTML = formatted.join('<br>');
+            });
+        });
+    </script>
+</body>
+</html>
+
+
